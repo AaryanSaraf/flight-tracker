@@ -29,6 +29,9 @@ importers:
       '@flight-tracker/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      csv-parse:
+        specifier: 7.0.3
+        version: 7.0.3
       fastify:
         specifier: 5.12.10
         version: 5.12.10
@@ -65,7 +68,7 @@ importers:
         version: 0.5.2
       next:
         specifier: 16.5.3
-        version: 16.5.3(@playwright/test@1.66.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 16.5.3(@playwright/test@1.66.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       radix-ui:
         specifier: 1.10.1
         version: 1.10.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1789,6 +1792,9 @@ packages:
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
+
+  csv-parse@7.0.3:
+    resolution: {integrity: sha512-YFd3QM/yo17vH91L1IOZuvl09zM0zEEtdfTcOCKWcMdM++MNaQSyp09slXyFCLaPXvHstQFx/xC8myiFHSMUvw==}
 
   dependency-cruiser@18.9.1:
     resolution: {integrity: sha512-lZMYHa2KCOL5HH6meS+MDiyhfjQmx2eDh3zx//QEjkiAEwbmS4lu0gfklRuHy1vUXMR2/IqfaZ+6FFuGC5gU6Q==}
@@ -4173,6 +4179,8 @@ snapshots:
 
   csstype@3.2.4: {}
 
+  csv-parse@7.0.3: {}
+
   dependency-cruiser@18.9.1:
     dependencies:
       acorn: 8.19.0
@@ -4436,7 +4444,7 @@ snapshots:
   napi-windows-process-start-time@0.1.0:
     optional: true
 
-  next@16.5.3(@playwright/test@1.66.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  next@16.5.3(@playwright/test@1.66.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@next/env': 16.5.3
       '@next/safe-image-optimization': 0.0.5
@@ -4457,7 +4465,7 @@ snapshots:
       '@next/swc-win32-arm64-msvc': 16.5.3
       '@next/swc-win32-x64-msvc': 16.5.3
       '@playwright/test': 1.66.1
-      sharp: 0.35.6
+      sharp: 0.35.6(@types/node@22.20.8)
     transitivePeerDependencies:
       - '@babel/core'
       - '@next/safe-image-optimization-wasm32'
@@ -4742,7 +4750,7 @@ snapshots:
 
   set-cookie-parser@4.1.1: {}
 
-  sharp@0.35.6:
+  sharp@0.35.6(@types/node@22.20.8):
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
@@ -4773,6 +4781,7 @@ snapshots:
       '@img/sharp-win32-arm64': 0.35.6
       '@img/sharp-win32-ia32': 0.35.6
       '@img/sharp-win32-x64': 0.35.6
+      '@types/node': 22.20.8
     optional: true
 
   shebang-command@2.0.0:

@@ -1,40 +1,61 @@
+import { type Airline, type Airport, withoutLeadingZeros } from "@flight-tracker/contracts";
+import type { Directory } from "../directory.ts";
 import type { PositionProvider, ReportedAircraft } from "../position-provider.ts";
 
 type Point = { latitude: number; longitude: number };
 
 /** Real airports, so the traffic looks plausible on a globe. Flights between them are invented. */
-const AIRPORTS: readonly Point[] = [
-  [40.64, -73.78], // New York
-  [33.94, -118.41], // Los Angeles
-  [41.98, -87.9], // Chicago
-  [33.64, -84.43], // Atlanta
-  [19.44, -99.07], // Mexico City
-  [-23.43, -46.47], // São Paulo
-  [-34.82, -58.54], // Buenos Aires
-  [51.47, -0.45], // London
-  [49.01, 2.55], // Paris
-  [50.03, 8.57], // Frankfurt
-  [40.47, -3.56], // Madrid
-  [41.28, 28.75], // Istanbul
-  [25.25, 55.36], // Dubai
-  [30.12, 31.41], // Cairo
-  [-1.32, 36.93], // Nairobi
-  [-26.14, 28.25], // Johannesburg
-  [6.58, 3.32], // Lagos
-  [28.57, 77.1], // Delhi
-  [19.09, 72.87], // Mumbai
-  [1.36, 103.99], // Singapore
-  [13.69, 100.75], // Bangkok
-  [22.31, 113.91], // Hong Kong
-  [31.14, 121.81], // Shanghai
-  [35.55, 139.78], // Tokyo
-  [37.46, 126.44], // Seoul
-  [-33.95, 151.18], // Sydney
-  [-37.01, 174.79], // Auckland
-  [61.17, -149.99], // Anchorage
-].map(([latitude = 0, longitude = 0]) => ({ latitude, longitude }));
+const AIRPORTS: readonly Airport[] = (
+  [
+    ["KJFK", "JFK", "New York", "John F Kennedy International Airport", 40.64, -73.78],
+    ["KLAX", "LAX", "Los Angeles", "Los Angeles International Airport", 33.94, -118.41],
+    ["KORD", "ORD", "Chicago", "O'Hare International Airport", 41.98, -87.9],
+    ["KATL", "ATL", "Atlanta", "Hartsfield-Jackson Airport", 33.64, -84.43],
+    ["MMMX", "MEX", "Mexico City", "Benito Juárez International Airport", 19.44, -99.07],
+    ["SBGR", "GRU", "São Paulo", "Guarulhos International Airport", -23.43, -46.47],
+    ["SAEZ", "EZE", "Buenos Aires", "Ezeiza International Airport", -34.82, -58.54],
+    ["EGLL", "LHR", "London", "Heathrow Airport", 51.47, -0.45],
+    ["LFPG", "CDG", "Paris", "Charles de Gaulle Airport", 49.01, 2.55],
+    ["EDDF", "FRA", "Frankfurt", "Frankfurt Airport", 50.03, 8.57],
+    ["LEMD", "MAD", "Madrid", "Barajas Airport", 40.47, -3.56],
+    ["LTFM", "IST", "Istanbul", "Istanbul Airport", 41.28, 28.75],
+    ["OMDB", "DXB", "Dubai", "Dubai International Airport", 25.25, 55.36],
+    ["HECA", "CAI", "Cairo", "Cairo International Airport", 30.12, 31.41],
+    ["HKJK", "NBO", "Nairobi", "Jomo Kenyatta International Airport", -1.32, 36.93],
+    ["FAOR", "JNB", "Johannesburg", "O. R. Tambo International Airport", -26.14, 28.25],
+    ["DNMM", "LOS", "Lagos", "Murtala Muhammed International Airport", 6.58, 3.32],
+    ["VIDP", "DEL", "Delhi", "Indira Gandhi International Airport", 28.57, 77.1],
+    ["VABB", "BOM", "Mumbai", "Chhatrapati Shivaji International Airport", 19.09, 72.87],
+    ["WSSS", "SIN", "Singapore", "Changi Airport", 1.36, 103.99],
+    ["VTBS", "BKK", "Bangkok", "Suvarnabhumi Airport", 13.69, 100.75],
+    ["VHHH", "HKG", "Hong Kong", "Hong Kong International Airport", 22.31, 113.91],
+    ["ZSPD", "PVG", "Shanghai", "Pudong International Airport", 31.14, 121.81],
+    ["RJTT", "HND", "Tokyo", "Haneda Airport", 35.55, 139.78],
+    ["RKSI", "ICN", "Seoul", "Incheon International Airport", 37.46, 126.44],
+    ["YSSY", "SYD", "Sydney", "Kingsford Smith International Airport", -33.95, 151.18],
+    ["NZAA", "AKL", "Auckland", "Auckland Airport", -37.01, 174.79],
+    ["PANC", "ANC", "Anchorage", "Ted Stevens Airport", 61.17, -149.99],
+  ] as const
+).map(([icao, iata, city, name, latitude, longitude]) => ({ icao, iata, city, name, latitude, longitude }));
 
-const AIRLINES = ["UAE", "BAW", "AFR", "DLH", "DAL", "UAL", "SIA", "QFA", "ANA", "THY", "KLM", "CPA"];
+const AIRLINES: readonly Airline[] = (
+  [
+    ["UAE", "EK", "Emirates"],
+    ["BAW", "BA", "British Airways"],
+    ["AFR", "AF", "Air France"],
+    ["DLH", "LH", "Lufthansa"],
+    ["DAL", "DL", "Delta Air Lines"],
+    ["UAL", "UA", "United Airlines"],
+    ["SIA", "SQ", "Singapore Airlines"],
+    ["QFA", "QF", "Qantas"],
+    ["ANA", "NH", "All Nippon Airways"],
+    ["THY", "TK", "Turkish Airlines"],
+    ["KLM", "KL", "KLM"],
+    ["CPA", "CX", "Cathay Pacific"],
+  ] as const
+).map(([icao, iata, name]) => ({ icao, iata, name }));
+
+const TYPES = ["BOEING 777-300ER", "BOEING 787-9 Dreamliner", "AIRBUS A-320", "AIRBUS A-350-900"];
 
 const EARTH_NAUTICAL_MILES = 3_440.065;
 const TURNAROUND_SECONDS = 45 * 60;
@@ -83,16 +104,28 @@ function along(from: Point, to: Point, share: number): Point {
   return { latitude: Math.atan2(z, Math.hypot(x, y)) / RADIANS, longitude: Math.atan2(y, x) / RADIANS };
 }
 
-/** Flies one aircraft back and forth between two airports for ever. Depends on nothing but its arguments. */
-function aircraftAtTime(seed: number, index: number, seconds: number): ReportedAircraft {
+/** What stays the same about one aircraft, whatever the time. */
+function aircraftIdentity(seed: number, index: number) {
   const pick = (purpose: number, size: number) => Math.floor(chance(seed, index, purpose) * size);
   const home = pick(0, AIRPORTS.length);
   const away = (home + 1 + pick(1, AIRPORTS.length - 1)) % AIRPORTS.length;
+  return {
+    pick,
+    ends: [AIRPORTS[home], AIRPORTS[away]] as [Airport, Airport],
+    icao24: (0x100000 + index).toString(16),
+    // Like the real feed, a few aircraft send no callsign.
+    callsign:
+      chance(seed, index, 6) < 0.02 ? "" : `${AIRLINES[pick(7, AIRLINES.length)]?.icao}${1 + pick(8, 9_999)}`,
+  };
+}
+
+/** Flies one aircraft back and forth between two airports for ever. Depends on nothing but its arguments. */
+function aircraftAtTime(seed: number, index: number, seconds: number): ReportedAircraft {
+  const { pick, ends, icao24, callsign } = aircraftIdentity(seed, index);
   const cruiseKnots = 430 + pick(2, 80);
   const cruiseFeet = 30_000 + 1_000 * pick(3, 11);
   const positionAgeSeconds = pick(4, 15);
 
-  const ends = [AIRPORTS[home], AIRPORTS[away]] as [Point, Point];
   const flightSeconds = ((angleBetween(...ends) * EARTH_NAUTICAL_MILES) / cruiseKnots) * 3_600;
   const legSeconds = flightSeconds + TURNAROUND_SECONDS;
   const clock = seconds - positionAgeSeconds + chance(seed, index, 5) * 2 * legSeconds;
@@ -100,18 +133,12 @@ function aircraftAtTime(seed: number, index: number, seconds: number): ReportedA
   const flown = clock % legSeconds;
   const onGround = flown >= flightSeconds;
 
-  const identity = {
-    icao24: (0x100000 + index).toString(16),
-    // Like the real feed, a few aircraft send no callsign.
-    callsign:
-      chance(seed, index, 6) < 0.02 ? "" : `${AIRLINES[pick(7, AIRLINES.length)]}${1 + pick(8, 9_999)}`,
-    positionAgeSeconds,
-    onGround,
-  };
+  const identity = { icao24, callsign, positionAgeSeconds, onGround };
   if (onGround) {
     return {
       ...identity,
-      ...to,
+      latitude: to.latitude,
+      longitude: to.longitude,
       altitudeFeet: null,
       headingDegrees: 0,
       groundSpeedKnots: 0,
@@ -132,9 +159,43 @@ function aircraftAtTime(seed: number, index: number, seconds: number): ReportedA
   };
 }
 
+type Invention = { seed?: number; count?: number };
+const INVENTION = { seed: 1, count: 5_000 };
+
+/** Who the invented aircraft are. Needs the same options as the aircraft. */
+export function createSimulatedDirectory(options: Invention = {}): Directory {
+  const { seed, count } = { ...INVENTION, ...options };
+  const stops = new Map<string, string[]>();
+  for (let index = 0; index < count; index++) {
+    const { callsign, ends } = aircraftIdentity(seed, index);
+    // Out and back under one callsign, like many real flights with stops.
+    const [home, away] = ends;
+    if (callsign) stops.set(withoutLeadingZeros(callsign), [home.icao, away.icao, home.icao]);
+  }
+  return {
+    ready: async () => true,
+    airlines: async (codes) => AIRLINES.filter(({ icao }) => codes.includes(icao)),
+    airports: async (codes) => AIRPORTS.filter(({ icao }) => codes.includes(icao)),
+    async routes(callsigns) {
+      return new Map(
+        callsigns.flatMap((callsign) => {
+          const found = stops.get(callsign);
+          return found ? [[callsign, found]] : [];
+        }),
+      );
+    },
+    async aircraft(icao24) {
+      const index = Number.parseInt(icao24, 16) - 0x100000;
+      if (!(index >= 0 && index < count)) return null;
+      const type = TYPES[Math.floor(chance(seed, index, 9) * TYPES.length)] ?? null;
+      return { registration: `SIM-${index}`, type };
+    },
+  };
+}
+
 /** Invented traffic for tests and offline work. The same seed and time always give the same aircraft. */
-export function createSimulated(options: { seed?: number; count?: number } = {}): PositionProvider {
-  const { seed = 1, count = 5_000 } = options;
+export function createSimulated(options: Invention = {}): PositionProvider {
+  const { seed, count } = { ...INVENTION, ...options };
   return {
     name: "simulated",
     // OpenSky's numbers, so development runs at the pace of the real thing.

@@ -27,7 +27,11 @@ test("several processes can prepare the tables at the same moment", async () => 
   await Promise.all(processes.map((one) => one.migrate()));
   await Promise.all(processes.map((one) => one.close()));
   const applied = await database.query("select name from migration order by name");
-  expect(applied).toEqual([{ name: "001-feed.sql" }, { name: "002-poll-memory.sql" }]);
+  expect(applied).toEqual([
+    { name: "001-feed.sql" },
+    { name: "002-poll-memory.sql" },
+    { name: "003-directory.sql" },
+  ]);
 });
 
 test("remembers the latest poll of each source, and what it taught us", async () => {

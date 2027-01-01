@@ -1,6 +1,7 @@
 import { brotliCompressSync, constants } from "node:zlib";
 import { encodeCallsigns, encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
 import type { Positions } from "../../../data/position-provider.ts";
+import { createPaths, type Path } from "./paths.ts";
 
 /**
  * Some aircraft are reported with a position that is hours old. Past this age, working out where one is now
@@ -33,16 +34,19 @@ export type Airspace = {
   restore(saved: { world: Uint8Array; callsigns: readonly string[] }): void;
   current(): Version | null;
   find(version: number): Version | null;
+  /** Where we have seen an aircraft on its current flight, oldest first. Null if we haven't seen it lately. */
+  path(icao24: string): Path | null;
 };
 
-const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
-  plain: Buffer.from(bytes.buffer),
+export const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
+  plain: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
   // Higher levels make it no smaller until the last, which takes 250 times as long. See docs/PERF.md.
   brotli: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
 });
 
 export function createAirspace(): Airspace {
   let versions: Version[] = [];
+  const paths = createPaths();
 
   function add(observedAt: number, world: Uint8Array<ArrayBuffer>, callsigns: readonly string[]): Version {
     const secondsAhead = observedAt - Date.now() / 1_000;
@@ -57,6 +61,7 @@ export function createAirspace(): Airspace {
       callsignFile: share(encodeCallsigns(callsigns)),
     };
     versions = [added, ...versions].slice(0, VERSIONS_KEPT);
+    paths.add(readSnapshot(world.buffer));
     return added;
   }
 
@@ -83,5 +88,6 @@ export function createAirspace(): Airspace {
     },
     current: () => versions[0] ?? null,
     find: (version) => versions.find((one) => one.version === version) ?? null,
+    path: paths.find,
   };
 }

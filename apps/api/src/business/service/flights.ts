@@ -1,0 +1,46 @@
+import { type AircraftDetails, aircraftAt, readSnapshot } from "@flight-tracker/contracts";
+import { type Airspace, type SharedFile, share, type Version } from "../modules/airspace/index.ts";
+import type { Flights } from "../modules/flights/index.ts";
+
+export type FlightService = {
+  /** Null if there is no such version. "later" while we have no routes yet. */
+  flights(version: number): Promise<SharedFile | null | "later">;
+  /** Null if we know nothing about it. */
+  aircraft(icao24: string): Promise<AircraftDetails | null>;
+};
+
+/** Joins where aircraft are with who they are. */
+export function createFlightService(deps: { airspace: Airspace; flights: Flights }): FlightService {
+  const { airspace, flights } = deps;
+  /** Made when somebody first asks for it, and then shared, also by those who asked in the meantime. */
+  const files = new WeakMap<Version, Promise<SharedFile | "later">>();
+
+  async function build({ worldFile, callsigns }: Version): Promise<SharedFile | "later"> {
+    const world = readSnapshot(Uint8Array.from(worldFile.plain).buffer);
+    const aircraft = Array.from({ length: world.count }, (_, i) => aircraftAt(world, i));
+    const table = await flights.describe(aircraft, callsigns);
+    return table ? share(new TextEncoder().encode(JSON.stringify(table))) : "later";
+  }
+
+  return {
+    async flights(number) {
+      const version = airspace.find(number);
+      if (!version) return null;
+      const known = files.get(version);
+      if (known) return known;
+      const file = build(version);
+      files.set(version, file);
+      // Only a finished table is worth keeping.
+      const forget = () => files.delete(version);
+      file.then((result) => result === "later" && forget(), forget);
+      return file;
+    },
+
+    async aircraft(icao24) {
+      const path = airspace.path(icao24);
+      const known = await flights.aircraft(icao24);
+      if (!path && !known) return null;
+      return { registration: null, type: null, ...known, path: path ?? [] };
+    },
+  };
+}

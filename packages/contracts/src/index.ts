@@ -5,6 +5,17 @@ import { z } from "zod";
 export type { SnapshotAircraft } from "./aircraft.ts";
 export { CALLSIGN_LENGTH, encodeCallsigns, readCallsigns } from "./callsigns.ts";
 export {
+  type AircraftDetails,
+  type Airline,
+  type Airport,
+  aircraftDetailsSchema,
+  airlineCodeOf,
+  type FlightTable,
+  flightTableSchema,
+  UNKNOWN_AIRPORT,
+  withoutLeadingZeros,
+} from "./flights.ts";
+export {
   aircraftAt,
   encodeSnapshot,
   KNOTS_PER_STEP,
