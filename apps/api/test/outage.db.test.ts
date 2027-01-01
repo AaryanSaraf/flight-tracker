@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { connect, createServer, type Socket } from "node:net";
-import { aircraftDetailsSchema, flightTableSchema, liveSchema } from "@flight-tracker/contracts";
+import {
+  aircraftDetailsSchema,
+  flightTableSchema,
+  liveSchema,
+  type Spare,
+  spareSchema,
+} from "@flight-tracker/contracts";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { createDatabase } from "../src/data/database.ts";
+import { createDatabase, prepared } from "../src/data/database.ts";
 import { createDirectoryStore, type TableName } from "../src/data/directory-store.ts";
 import { createFeedStore } from "../src/data/feed-store.ts";
 import type { PositionProvider } from "../src/data/position-provider.ts";
+import { createTrackStore } from "../src/data/track-store.ts";
 import { createTestApi } from "./support/api.ts";
 
 const schema = `test_${randomUUID().replaceAll("-", "")}`;
@@ -55,14 +62,15 @@ afterAll(async () => {
   await admin.close();
 });
 
-test("visitors keep the globe, search and routes while the database is gone or silent", async () => {
+test("without the database nothing is made up, the spare copy is there, and everything comes back", async () => {
   const address = relay.server.address();
   if (!address || typeof address === "string") throw new Error("The relay isn't listening");
   const url = new URL(real);
   url.host = `127.0.0.1:${address.port}`;
   url.searchParams.set("options", `-c search_path=${schema}`);
   const database = createDatabase(url.href);
-  const directory = createDirectoryStore(database);
+  const tables = prepared(database);
+  const directory = createDirectoryStore(tables);
   const files: [TableName, (string | null)[][]][] = [
     ["airline", [["UAE", "EK", "Emirates"]]],
     [
@@ -88,51 +96,80 @@ test("visitors keep the globe, search and routes while the database is gone or s
     );
   }
 
-  let observedAt = Math.floor(Date.now() / 1_000) - 1_000;
+  const observedAt = Math.floor(Date.now() / 1_000) - 1_000;
+  let polls = 0;
+  /** A poll can't end before this does. */
+  let hold: Promise<void> | undefined;
   const provider: PositionProvider = {
     name: "simulated",
     allowance: { creditsPerDay: 1e6, creditsPerPoll: 1, reservedCredits: 0, minSeconds: 0.05 },
-    fetchPositions: async () => ({
-      observedAt: observedAt++,
-      aircraft: [
-        {
-          icao24: "000001",
-          callsign: "UAE412",
-          latitude: 5,
-          longitude: 95,
-          altitudeFeet: 35_000,
-          headingDegrees: 130,
-          groundSpeedKnots: 480,
-          climbFeetPerMinute: 0,
-          positionAgeSeconds: 0,
-          onGround: false,
-        },
-      ],
-      creditsLeft: null,
-    }),
+    fetchPositions: async () => {
+      await hold;
+      return {
+        observedAt: observedAt + polls++,
+        aircraft: [
+          {
+            icao24: "000001",
+            callsign: "UAE412",
+            latitude: 5,
+            longitude: 95,
+            altitudeFeet: 35_000,
+            headingDegrees: 130,
+            groundSpeedKnots: 480,
+            climbFeetPerMinute: 0,
+            positionAgeSeconds: 0,
+            onGround: false,
+          },
+        ],
+        creditsLeft: null,
+      };
+    },
   };
-  const server = await createTestApi({
+  const problems: string[] = [];
+  let spare: Spare | null = null;
+  const server = createTestApi({
     provider,
     directory,
-    store: createFeedStore(database),
+    store: createFeedStore(tables),
+    tracks: createTrackStore(tables),
+    spares: {
+      save: async (one) => {
+        spare = one;
+      },
+      read: async () => spare,
+    },
     ping: database.ping,
+    warn: (_problem, message) => problems.push(message),
   });
+  const polling = async () => {
+    const [state] = await admin.query(`select busy_until > now() as polling from ${schema}.poll_state`);
+    return state?.polling === true;
+  };
   const live = async () => liveSchema.parse((await server.inject("/v1/live")).json()).version;
   const look = async () => {
     const version = await live();
     await expect.poll(live, { message: "the globe goes on" }).toBeGreaterThan(version);
-    // Of a version nobody has asked about yet.
     const flights = await server.inject(`/v1/snapshots/${await live()}/flights`);
-    const one = await server.inject("/v1/aircraft/000001");
-    const details = aircraftDetailsSchema.parse(one.json());
+    const one = aircraftDetailsSchema.parse((await server.inject("/v1/aircraft/000001")).json());
     return {
       database: (await server.inject("/v1/status")).json().database,
       from: flightTableSchema.parse(flights.json()).airports.map(({ city }) => city),
-      type: details.type,
-      stops: details.stops.length,
-      seen: details.path.length > 0,
-      keptFor: one.headers["cache-control"],
+      type: one.type,
+      stops: one.stops.length,
+      seen: one.path.length > 0,
     };
+  };
+  /** Each answer is an error that no cache may keep, so a CDN goes on sending the last good one. */
+  const lookWithout = async () => {
+    for (const path of ["live", "snapshots/1000/world", "aircraft/000001"]) {
+      const response = await server.inject(`/v1/${path}`);
+      expect([response.statusCode, response.headers["cache-control"]], path).toEqual([500, "no-store"]);
+      // Nothing about our machines.
+      expect(response.json()).toEqual({ message: "Something went wrong. Try again in a moment" });
+    }
+    expect((await server.inject("/v1/status")).json().database).toBe("down");
+    expect(spareSchema.parse((await server.inject("/v1/spare")).json()).live.version).toBeGreaterThan(1);
+    return polls;
   };
 
   await expect.poll(async () => (await server.inject("/v1/live")).statusCode).toBe(200);
@@ -143,22 +180,31 @@ test("visitors keep the globe, search and routes while the database is gone or s
     type: "BOEING 777-300ER",
     stops: 2,
     seen: true,
-    keptFor: "public, max-age=60, stale-while-revalidate=600",
   });
-  const without = { ...normal, database: "down", type: null, keptFor: "public, max-age=10" };
+
+  // Only a visitor starts a poll, so once this one is over nothing is under way.
+  await expect.poll(polling).toBe(false);
   relay.change("cut");
-  expect(await look(), "gone").toEqual(without);
+  const before = await lookWithout();
+  await lookWithout();
+  expect(polls, "nobody can agree on who polls, so nobody does").toBe(before);
   relay.change("up");
   expect(await look(), "back").toEqual(normal);
+
+  // In the middle of a poll, nobody can write down that it is over.
+  await expect.poll(polling).toBe(false);
+  let release = () => {};
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  await expect.poll(async () => (await live()) && (await polling())).toBe(true);
   relay.change("silent");
-  expect(await look(), "silent").toEqual(without);
-
-  // Somebody we have never seen: no answer, and nothing about our machines.
-  const unknown = await server.inject("/v1/aircraft/ffffff");
-  expect([unknown.statusCode, unknown.headers["cache-control"]]).toEqual([500, "no-store"]);
-  expect(unknown.json()).toEqual({ message: "Something went wrong. Try again in a moment" });
-
+  release();
+  await lookWithout();
+  await expect.poll(() => problems, { timeout: 10_000 }).toContain("The update could not be saved");
   relay.change("up");
+  expect(await polling(), "the others wait, because it might still be going on").toBe(true);
+  await admin.query(`update ${schema}.poll_state set busy_until = now()`); // instead of waiting 35 seconds
   expect(await look(), "back again").toEqual(normal);
   await server.close();
   await database.close();

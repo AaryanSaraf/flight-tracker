@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { attachDatabasePool } from "@vercel/functions";
 import pg from "pg";
 
 type Row = Record<string, unknown>;
@@ -14,6 +15,30 @@ export type Database = {
   close(): Promise<void>;
 };
 
+/** Brings the tables up to date before the first use, so the API can start while the database is down. */
+export function prepared(database: Database): Pick<Database, "query" | "transaction"> {
+  let ready: Promise<void> | undefined;
+  async function prepare() {
+    ready ??= database.migrate();
+    try {
+      await ready;
+    } catch (error) {
+      ready = undefined;
+      throw error;
+    }
+  }
+  return {
+    async query(text, values) {
+      await prepare();
+      return database.query(text, values);
+    },
+    async transaction(work) {
+      await prepare();
+      return database.transaction(work);
+    },
+  };
+}
+
 const MIGRATIONS = new URL("./migrations/", import.meta.url);
 /** Any number, as long as nothing else in this database locks the same one. */
 const MIGRATION_LOCK = 5_439;
@@ -22,12 +47,15 @@ const LONG_QUERY_MS = 60_000;
 export function createDatabase(url: string): Database {
   const pool = new pg.Pool({
     connectionString: url,
-    max: 10,
+    // Many copies of the API share one database, and each answers most questions from a cache.
+    max: 2,
     connectionTimeoutMillis: 2_000,
     query_timeout: 2_000,
   });
   // An idle connection can drop at any time. Without a listener, that would crash the process.
   pool.on("error", () => {});
+  // Closes unused connections before Vercel pauses this copy, which would leave them hanging.
+  attachDatabasePool(pool);
 
   async function transaction(work: (query: Query) => Promise<void>) {
     const client = await pool.connect();

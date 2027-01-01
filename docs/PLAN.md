@@ -10,7 +10,8 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** (done) | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
-| **6. Launch** (ready, not deployed by choice) | A container that can go online | It builds, starts and answers in CI |
+| **6. Launch** (done, on the `railway` branch) | A container that can go online | It builds, starts and answers in CI |
+| **7. Vercel** (online) | The same site without a long-running process, online with simulated aircraft | 50 copies cause one poll. Two copies give the same answers. The public address shows aircraft |
 
 ## Phase 0: done
 
@@ -31,7 +32,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [x] `poll` and `snapshot` tables, and a warm start
 - [x] Run against the real OpenSky, including a restart. [PERF.md](PERF.md) has the sizes
 
-**Gate**: a simulated day of constant viewing uses 3,596 credits, and 1,000 viewers cause the same polls as 1. Both are tests, in `poller.test.ts` and `live.test.ts`.
+**Gate**: a simulated day of constant viewing uses 3,596 credits, and 1,000 viewers cause the same polls as 1. Both are tests, in `feed.test.ts` and `live.test.ts`.
 
 **Not known yet**: when OpenSky refills credits, and how many aircraft fly at the busiest hour. The poller learns the first, and the `poll` table records the second.
 
@@ -94,7 +95,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [x] The card says when an old aircraft was last seen, and no longer how long it has left
 - [x] Visitors never see an internal error message, and the log holds only what went wrong
 
-**Gate**: both halves pass. One process answers 1,000 requests a second, 95% of them within 3.1 ms, and still does well at 8,000. An hour into an outage the page shows its age, and the globe, search, list and card work. That is a browser test, in `outage.test.ts`. [PERF.md](PERF.md#under-load) has the numbers.
+**Gate**: both halves pass. One process answers 1,000 requests a second, 95% of them within 3.1 ms, and still does well at 8,000. An hour into an outage the page shows its age, and the globe, search, list and card work. That is a browser test, in `outage.test.ts`. [PERF.md](PERF.md#under-load-as-one-process) has the numbers.
 
 **Not checked**: a real server and a real network. The visitors and the API shared one Mac.
 
@@ -102,23 +103,36 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **To judge by eye**: how faint the aircraft are during an outage.
 
-## Phase 6: ready, and not deployed by choice
+## Phase 6: done, on the `railway` branch
 
-Hosting isn't what this project is about, so it stays on your own computer for now. If that changes, the open points below are what is left.
+It has never been put online. Everything below is about that branch, which stays as it is.
 
 - [x] One container for everything: the API serves the page too, so there is no web server in between
 - [x] Page compressed once, when it is built. 460 KB instead of 557
 - [x] Cache headers that a CDN can follow, for the page as well
 - [x] CI builds the container and starts it
 - [x] Tried here with an empty database: it creates its tables, comes back with the same picture after a restart, and stops when asked
-- [x] The steps, costs and risks, in [LAUNCH.md](LAUNCH.md)
-- [ ] Online with invented aircraft
-- [ ] Online with real aircraft, from adsb.lol or with a licence from OpenSky
-- [ ] Checked on a phone, in Safari and in Firefox, which needs the public address
+- [x] The steps, costs and risks, in its `docs/LAUNCH.md`
 
 **Gate**: CI builds the container, starts it and gets the page and aircraft from it. Going online needs your approval, and real aircraft need it again.
 
 **Found on the way**: with 10,000 aircraft, the arrival of new positions can block the page for a little over 50 ms on a busy computer. Phase 4 had that too. [PERF.md](PERF.md#the-globe) has the numbers.
+
+## Phase 7: Vercel
+
+- [x] The `railway` branch keeps the version for one process
+- [x] Polls start with a visit, and copies of the API agree on who polls
+- [x] Versions, credits and paths in Postgres, shared by all copies
+- [x] Cache headers that let a CDN answer a crowd, and go on during an outage
+- [x] A daily refresh of airlines and routes, and a spare picture outside the database
+- [x] The page knows how old an answer is, and is patient when nothing new comes
+- [x] CI builds what Vercel builds, and starts it
+- [x] Online with simulated aircraft, at [flight-tracker-indol-nine.vercel.app](https://flight-tracker-indol-nine.vercel.app)
+- [x] Checked there: the data, the caches, the secret, and the page in Chrome at the size of a desktop and a phone
+- [ ] The spare picture, which needs a Blob store
+- [ ] The first daily refresh
+- [ ] Checked on a real phone, in Safari and in Firefox
+- [ ] Real aircraft, with OpenSky's permission
 
 ## After phase 6: changes you asked for
 
@@ -162,14 +176,13 @@ A task that depends on another waits until you merge the first one, so expect to
 
 | Decision | Why | Alternative |
 | --- | --- | --- |
-| Separate API process, not Next.js route handlers | The poller has to run continuously, exactly once | One Next.js app on a permanent server |
+| A separate API, not Next.js route handlers | It keeps its layers and tests, and runs the same here and on Vercel | One Next.js app |
 | TypeScript on both sides | Web and API share the binary format and types | Go or Rust API |
-| Postgres | Matches your diagram; also provides the lock for a single poller | SQLite for a single server |
+| Postgres | Matches your diagram, and lets copies of the API agree on who polls | SQLite, for a single server |
 | Search in the browser, not on the server | Instant results, and no request per keystroke | A search endpoint, if we add flights that aren't in the air |
 | The globe always turns, except while a flight is selected or the visitor moves it | Your choice, after seeing it stop for every search and zoom | Stay still until the visitor turns it back on |
 | Timed requests, not a live connection | Data changes every 16 to 96 s, and caches can serve it | Server-sent events |
 
 ## Open questions for you
 
-1. **Where will it run?** Everything is prepared for Railway, and the container runs anywhere else too. The Free plan is enough for invented aircraft only.
-2. **Which real aircraft, if any?** OpenSky asks for a written licence for a live site, even a non-profit one. adsb.lol allows it, but shows one region. See [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft).
+1. **Which real aircraft, if any?** OpenSky asks for a written licence for a live site, even a non-profit one. adsb.lol allows it, but shows one region. See [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft).

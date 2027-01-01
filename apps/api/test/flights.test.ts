@@ -2,7 +2,6 @@ import {
   type Airport,
   aircraftAt,
   aircraftDetailsSchema,
-  encodeSnapshot,
   type FlightTable,
   flightTableSchema,
   liveSchema,
@@ -17,33 +16,25 @@ import { createTestApi } from "./support/api.ts";
 
 const COUNT = 50;
 
-/** An API with its first picture, whose directory also counts how often it is asked for routes. */
+/** An API with its first picture. */
 async function start(
   changes: (directory: Directory) => Partial<Directory> = () => ({}),
   aircraft?: ReportedAircraft[],
 ) {
-  const asked = { routes: 0 };
   const simulated = createSimulatedDirectory({ count: COUNT });
-  const changed = { ...simulated, ...changes(simulated) };
   const provider = createSimulated({ count: COUNT });
-  const server = await createTestApi({
+  const server = createTestApi({
     provider: aircraft
       ? {
           ...provider,
           fetchPositions: async (signal) => ({ ...(await provider.fetchPositions(signal)), aircraft }),
         }
       : provider,
-    directory: {
-      ...changed,
-      routes(callsigns) {
-        asked.routes++;
-        return changed.routes(callsigns);
-      },
-    },
+    directory: { ...simulated, ...changes(simulated) },
   });
   await expect.poll(async () => (await server.inject("/v1/live")).statusCode).toBe(200);
   const { version } = liveSchema.parse((await server.inject("/v1/live")).json());
-  return { server, asked, version, url: `/v1/snapshots/${version}/flights` };
+  return { server, version, url: `/v1/snapshots/${version}/flights` };
 }
 
 test("says who every aircraft is, in the order of the snapshot", async () => {
@@ -89,7 +80,7 @@ const MIXED: ReportedAircraft[] = [
   { ...PLANE, icao24: "000005", onGround: true },
 ];
 
-async function shownBy(server: Awaited<ReturnType<typeof createTestApi>>) {
+async function shownBy(server: ReturnType<typeof createTestApi>) {
   const { version } = liveSchema.parse((await server.inject("/v1/live")).json());
   const file = await server.inject(`/v1/snapshots/${version}/world`);
   const world = readSnapshot(Uint8Array.from(file.rawPayload).buffer);
@@ -110,52 +101,24 @@ test("without any routes, everybody in the air is shown", async () => {
   expect(await shownBy(broken.server)).toEqual(flying);
 });
 
-test("a picture from before a restart is held to the same rule", async () => {
-  const flying = MIXED.filter((one) => !one.onGround);
-  const saved = {
-    observedAt: 1_000,
-    world: encodeSnapshot(1_000, flying),
-    callsigns: flying.map(({ callsign }) => callsign),
-  };
-  const server = await createTestApi({
-    directory: { ...createSimulatedDirectory(), ...toSingapore() },
-    store: {
-      savePoll: async () => {},
-      saveSnapshot: async () => {},
-      lastPoll: async () => null,
-      lastSnapshot: async () => saved,
-    },
-  });
-  expect(await shownBy(server)).toEqual(["000001"]);
-});
-
-test("a thousand people asking at once cause one search, and later ones none", async () => {
-  const { server, url, asked } = await start();
-  await Promise.all(Array.from({ length: 1_000 }, () => server.inject(url)));
-  await server.inject(url);
-  expect(asked.routes).toBe(1);
-});
-
 test("before there are routes it says so, and nobody may keep that answer", async () => {
-  let ready = false;
-  const { server, url } = await start(() => ({ ready: async () => ready }));
+  const { server, url } = await start(() => ({ ready: async () => false }));
   const early = await server.inject(url);
   expect([early.statusCode, early.headers["cache-control"]]).toEqual([503, "no-store"]);
-  ready = true;
-  expect((await server.inject(url)).statusCode).toBe(200);
 });
 
-test("a failed search isn't remembered", async () => {
-  let broken = true;
-  const { server, url } = await start((directory) => ({
-    async routes(callsigns) {
-      if (broken) throw new Error("The database is down");
-      return directory.routes(callsigns);
-    },
-  }));
-  expect((await server.inject(url)).statusCode).toBe(500);
-  broken = false;
-  expect((await server.inject(url)).statusCode).toBe(200);
+test("the list leaves out everybody who isn't shown, and their airlines", async () => {
+  const { server, url } = await start(
+    () => ({
+      ...toSingapore(),
+      airlines: async (codes) => codes.map((icao) => ({ icao, iata: null, name: icao })),
+    }),
+    [...MIXED, { ...PLANE, icao24: "000006", callsign: "SIA1" }],
+  );
+  const table = flightTableSchema.parse((await server.inject(url)).json());
+  expect(table.airlines.map(({ icao }) => icao)).toEqual(["UAE"]);
+  expect(table.airports.map(({ icao }) => icao)).toEqual(["OMDB", "WSSS"]);
+  expect([table.from, table.to]).toEqual([[0], [1]]);
 });
 
 test("one aircraft: what it is, and where it has been", async () => {

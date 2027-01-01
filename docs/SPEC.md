@@ -59,7 +59,7 @@ OpenSky gives positions, not flights. The rest comes from four public files, whi
 | Airline name and two-letter code | First three letters of the callsign, and the airline list of Virtual Radar Server | 89% of airborne aircraft. The rest are mostly private flights |
 | Origin and destination | adsb.lol's route file, by callsign. One download holds all 633,186 routes | 62% to 75% of airborne aircraft have one that can be right for where they are. The others are not shown |
 | Stopovers | The same file | 1 in 20 shown routes has one outside the leg being flown |
-| Path flown | Our own updates, put together | Starts when we first saw the aircraft, and is lost when the API restarts |
+| Path flown | Our own updates, put together | Starts when we first saw the aircraft |
 | Time remaining | Our estimate from distance and speed | Shown as an estimate |
 | Scheduled departure and arrival times | No free source found | **Left out** |
 
@@ -84,7 +84,8 @@ Measured on the production build. "Today" is from 2027-01-01, on an M1 Mac in he
 | Who everybody is, compressed | 100 KB or less | 82 KB, with 7,276 real aircraft in the air |
 | Requests caused by typing in the search box | 0 | 0, tested in a browser |
 | Longest main-thread block while searching or choosing | 50 ms or less | none over 50 ms |
-| Requests one API process handles | 1,000 per second, 95th percentile under 50 ms | 1,000 per second at 3.1 ms, and 8,000 at 2.4 ms |
+| Requests one copy of the API handles, without a CDN | 1,000 per second, 95th percentile under 50 ms | 1,000 per second at 4.4 ms, and 8,000 at 6.9 ms |
+| Polls caused by 50 copies of the API that find one due at the same moment | 1 | 1, tested on a real database |
 
 ## Not in scope
 

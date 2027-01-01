@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createRefresh } from "../src/business/modules/flights/index.ts";
 import type { DirectoryFile } from "../src/data/directory.ts";
 import type { TableName } from "../src/data/directory-store.ts";
+import { createTestApi } from "./support/api.ts";
 
-const DAY = 24 * 60 * 60 * 1_000;
-beforeEach(() => void vi.useFakeTimers({ now: 100 * DAY }));
+const HOUR = 60 * 60 * 1_000;
+const DAY = 24 * HOUR;
+beforeEach(() => void vi.useFakeTimers({ now: 100 * DAY, toFake: ["Date"] }));
 afterEach(() => void vi.useRealTimers());
 
 function setup(importedAt: Partial<Record<TableName, number>>) {
@@ -34,22 +36,44 @@ function setup(importedAt: Partial<Record<TableName, number>>) {
 
 test("downloads what is missing or too old, and nothing else", async () => {
   const { refresh, replaced } = setup({ airline: 95 * DAY, route: 98 * DAY });
-  refresh.start();
-  await vi.advanceTimersByTimeAsync(DAY / 2);
+  await refresh.run();
   expect(replaced).toEqual(["route"]);
-  await vi.advanceTimersByTimeAsync(2 * DAY);
-  await refresh.stop();
-  expect(replaced, "3 days' routes, and a week's airlines").toEqual(["route", "route", "airline", "route"]);
+  for (let day = 1; day <= 3; day++) {
+    // Each run begins at another moment of its hour.
+    vi.setSystemTime((100 + day) * DAY - (day % 2) * HOUR * 0.9);
+    await refresh.run();
+  }
+  expect(replaced, "3 more days' routes, and a week's airlines").toEqual([
+    "route",
+    "route",
+    "airline",
+    "route",
+    "route",
+  ]);
 });
 
-test("one broken file doesn't hold up the others, and is tried again an hour later", async () => {
+test("one broken file doesn't hold up the others, and the next run tries it again", async () => {
   const { refresh, replaced, warnings, broken } = setup({});
   broken.add("airline");
-  refresh.start();
-  await vi.advanceTimersByTimeAsync(1_000);
+  await refresh.run();
   expect([replaced, warnings]).toEqual([["route"], ["The airline file could not be imported"]]);
   broken.clear();
-  await vi.advanceTimersByTimeAsync(60 * 60 * 1_000);
-  await refresh.stop();
+  await refresh.run();
   expect(replaced).toEqual(["route", "airline"]);
+});
+
+test("only the daily schedule can start it", async () => {
+  let runs = 0;
+  const refresh = { run: async () => void runs++ };
+  const ask = async (refreshSecret: string, authorization?: string) => {
+    const server = createTestApi({ refresh, refreshSecret });
+    return (await server.inject({ url: "/v1/refresh", headers: authorization ? { authorization } : {} }))
+      .statusCode;
+  };
+  expect(await ask("secret")).toBe(401);
+  expect(await ask("secret", "Bearer wrong")).toBe(401);
+  expect(await ask("", "Bearer "), "no secret is set").toBe(401);
+  expect(runs).toBe(0);
+  expect(await ask("secret", "Bearer secret")).toBe(200);
+  expect(runs).toBe(1);
 });

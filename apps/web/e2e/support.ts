@@ -78,8 +78,13 @@ export async function serve(page: Page, age: number, { aircraft, flights, detail
   });
   await page.route("**/api/v1/live", (route) =>
     route.fulfill({
-      headers: { date: new Date().toUTCString() },
-      json: { version: observedAt, observedAt, nextUpdateAt: observedAt + 3_600, source: "simulated" },
+      json: {
+        version: observedAt,
+        observedAt,
+        nextUpdateAt: observedAt + 3_600,
+        answeredAt: Date.now() / 1_000,
+        source: "simulated",
+      },
     }),
   );
   await page.route("**/api/v1/snapshots/*/world", (route) =>

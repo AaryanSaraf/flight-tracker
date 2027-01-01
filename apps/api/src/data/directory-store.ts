@@ -36,24 +36,8 @@ const aircraftRow = z.object({ registration: nullable, type: nullable });
 /** Throws if a file shrinks to less than this share of the last one: that is a broken download, not news. */
 const SMALLEST_SHARE = 0.5;
 
-export function createDirectoryStore(
-  database: Pick<Database, "query" | "transaction" | "migrate">,
-): DirectoryStore {
-  let ready: Promise<void> | undefined;
-  /** The tables are prepared on first use, so the API can start while the database is still down. */
-  async function prepare() {
-    ready ??= database.migrate();
-    try {
-      await ready;
-    } catch (error) {
-      ready = undefined;
-      throw error;
-    }
-  }
-  async function query(text: string, values: unknown[]) {
-    await prepare();
-    return database.query(text, values);
-  }
+export function createDirectoryStore(database: Pick<Database, "query" | "transaction">): DirectoryStore {
+  const { query } = database;
 
   async function lastImport(name: TableName) {
     const [row] = await query("select finished_at, rows from directory_import where name = $1", [name]);

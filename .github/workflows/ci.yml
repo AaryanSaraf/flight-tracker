@@ -45,15 +45,24 @@ jobs:
         if: failure()
         with: { name: browser-test-results, path: apps/web/test-results }
 
-  # What goes online is this container, so it has to build and start. It needs no database for that.
-  image:
+  # Vercel builds it again when it goes online. This finds out earlier, and needs no account.
+  vercel:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: docker build --tag site .
-      - run: docker run --detach --name site --publish 8080:8080 --env PORT=8080 site
-      - run: curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/v1/live
-      - run: curl --fail --silent --show-error http://127.0.0.1:8080/ | grep "Flight tracker"
-      - if: failure()
-        run: docker logs site
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: mkdir .vercel && echo '{"projectId":"none","orgId":"none","settings":{"framework":"services"}}' > .vercel/project.json
+      - run: pnpm dlx vercel@69.12.0 build --yes
+      # It has to start from what was built, where the files it reads may be missing.
+      - run: node scripts/unpack-vercel.mjs
+      - run: VERCEL=1 timeout 20 node scripts/check-vercel-start.mjs .vercel/output/services/api/functions/index.func/apps/api/src/main.mjs
+      - run: pnpm db:up
+      - run: |
+          # Vercel's own module loader can't do this either.
+          PORT=8080 VERCEL=1 node --no-experimental-require-module .vercel/output/services/api/functions/index.func/apps/api/src/main.mjs &
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/v1/live
+          grep "Flight tracker" .vercel/output/services/web/static/index.html

@@ -1,30 +1,29 @@
 import { createAirspace } from "../../src/business/modules/airspace/index.ts";
 import { createFeed } from "../../src/business/modules/feed/index.ts";
-import { createFlights } from "../../src/business/modules/flights/index.ts";
+import { createFlights, type Refresh } from "../../src/business/modules/flights/index.ts";
 import { createFlightService } from "../../src/business/service/flights.ts";
-import { createHistoryService } from "../../src/business/service/history.ts";
 import { createLiveService } from "../../src/business/service/live.ts";
 import { createStatusService } from "../../src/business/service/status.ts";
+import { createUpdateService } from "../../src/business/service/updates.ts";
 import { createServer } from "../../src/controller/server.ts";
 import type { Directory } from "../../src/data/directory.ts";
 import type { FeedStore } from "../../src/data/feed-store.ts";
 import type { PositionProvider } from "../../src/data/position-provider.ts";
 import { createSimulated, createSimulatedDirectory } from "../../src/data/providers/simulated.ts";
+import { noSpareStore, type SpareStore } from "../../src/data/spare-store.ts";
+import type { TrackStore } from "../../src/data/track-store.ts";
+import { createMemoryFeedStore, createMemoryTrackStore } from "./memory-stores.ts";
 
-/** Remembers nothing, like a new database. */
-const emptyStore: FeedStore = {
-  savePoll: async () => {},
-  saveSnapshot: async () => {},
-  lastPoll: async () => null,
-  lastSnapshot: async () => null,
-};
-
-/** The whole API as main.ts builds it, without a network or a database. */
-export async function createTestApi(
+/** The whole API as main.ts builds it, without a network, and without a database unless one is given. */
+export function createTestApi(
   options: {
     provider?: PositionProvider;
     store?: FeedStore;
+    tracks?: TrackStore;
+    spares?: SpareStore;
     directory?: Directory;
+    refresh?: Refresh;
+    refreshSecret?: string;
     ping?: () => Promise<boolean>;
     page?: string;
     warn?: (problem: unknown, message: string) => void;
@@ -32,32 +31,36 @@ export async function createTestApi(
 ) {
   const {
     provider = createSimulated({ count: 50 }),
-    store = emptyStore,
+    store = createMemoryFeedStore(),
+    tracks = createMemoryTrackStore(),
+    spares = noSpareStore,
     directory = createSimulatedDirectory({ count: 50 }),
+    refresh = { run: async () => {} },
     ping = async () => true,
+    warn = () => {},
   } = options;
-  const airspace = createAirspace();
+  const source = provider.name;
+  const airspace = createAirspace({ source, store });
   const flights = createFlights({ directory });
-  const history = createHistoryService({
-    source: provider.name,
-    airspace,
-    flights,
-    store,
-    warn: options.warn ?? (() => {}),
-  });
-  const feed = createFeed({
-    provider,
-    onPoll: history.record,
-    memory: await history.restore(),
-  });
+  const feed = createFeed({ provider, store });
+  const updates = createUpdateService({ feed, flights, store, tracks, spares, warn });
+  let updating = Promise.resolve();
   const server = createServer(
     {
       status: createStatusService({ feed, database: { ping } }),
-      live: createLiveService({ feed, airspace }),
-      flights: createFlightService({ airspace, flights }),
+      live: createLiveService({
+        feed,
+        airspace,
+        spares,
+        watched(seen) {
+          updating = updates.ifDue(seen);
+        },
+      }),
+      flights: createFlightService({ source, airspace, flights, tracks }),
+      refresh,
     },
-    { page: options.page ?? "" },
+    { page: options.page ?? "", refreshSecret: options.refreshSecret ?? "" },
   );
-  server.addHook("onClose", () => feed.stop());
+  server.addHook("onClose", () => updating);
   return server;
 }

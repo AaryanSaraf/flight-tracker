@@ -11,6 +11,12 @@ const schema = z
     POSITION_PROVIDER: z.enum(["simulated", "opensky", "adsblol"]).default("simulated"),
     OPENSKY_CLIENT_ID: z.string().default(""),
     OPENSKY_CLIENT_SECRET: z.string().default(""),
+    // The rest is set on Vercel only. The first one says that this is running there.
+    VERCEL: z.string().default(""),
+    /** Proves that the daily schedule is asking, and not a visitor. */
+    CRON_SECRET: z.string().default(""),
+    /** Where the spare picture is kept. Without it there is none. */
+    BLOB_STORE_ID: z.string().default(""),
   })
   .superRefine((env, context) => {
     if (env.POSITION_PROVIDER !== "opensky") return;

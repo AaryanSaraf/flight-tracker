@@ -9,14 +9,16 @@ The obvious design is that each browser asks our server, and our server asks Ope
 So the two sides are cut apart:
 
 ```
- OpenSky ──(one poller, ~96 s apart)──▶ API ──(immutable files)──▶ CDN ──▶ browsers
+ OpenSky ──(one poll, ~96 s apart)────▶ API ──(immutable files)──▶ CDN ──▶ browsers
             cost set by the budget             cost set by the            each one moves the
             never by viewers                   number of updates          aircraft itself, 60x a second
 ```
 
-- **Upstream**: one poller, paced by the credits left. Viewers can wake it, but never make it poll faster.
+- **Upstream**: one poll at a time, paced by the credits left. Viewers can start one that is due, but never make them come faster.
 - **Delivery**: each update becomes a file that never changes, so caches serve it, not us.
 - **Motion**: the browser works out where each aircraft is between updates from its speed and heading.
+
+This is the design for Vercel, where the API has no process that keeps running. The [`railway`](https://github.com/AaryanSaraf/flight-tracker/blob/railway/docs/TDD.md) branch has the one for a single process that never stops. [Many copies and no memory](#many-copies-and-no-memory) explains the difference.
 
 Why 96 seconds is fine: 4,000 credits less 400 held back buys 900 polls a day. An airliner at 480 knots covers 24 km in 96 s, which is about 1 pixel on the default view (the globe is 622 px across). Zoomed in, it is many pixels, which is why motion is predicted in the browser.
 
@@ -25,11 +27,11 @@ Why 96 seconds is fine: 4,000 credits less 400 held back buys 900 polls a day. A
 ```
 apps/web                    frontend
 apps/api/src
-  controller/               HTTP only: parse, call a service, set cache headers, serve the page
+  controller/               HTTP only: parse, call a service, set cache headers
   business/
     service/                combines modules to answer one use case
     modules/feed/           getting data: which provider, when to poll, what we can afford
-    modules/airspace/       the live picture: versions, encoding, paths flown
+    modules/airspace/       the live picture: versions and encoding
     modules/flights/        who an aircraft is: airline, route, type
   data/                     Postgres and provider clients: read, create, update, delete
   main.ts                   builds every part and connects them
@@ -51,14 +53,13 @@ This is your second diagram, top to bottom. For the third, I read `service` as t
 
 ### 1. Polling upstream (`feed`)
 
-`pollDelaySeconds` spreads the credits left over the time left. It corrects itself: if nobody watched for 20 hours, the remaining 4 hours can poll every 16 s instead of 96. The pace is in [poll-delay.ts](../apps/api/src/business/modules/feed/poll-delay.ts), and everything below is in [poller.ts](../apps/api/src/business/modules/feed/poller.ts).
+`pollDelaySeconds` spreads the credits left over the time left. It corrects itself: if nobody watched for 20 hours, the remaining 4 hours can poll every 16 s instead of 96. The pace is in [poll-delay.ts](../apps/api/src/business/modules/feed/poll-delay.ts), and the rules below are in [budget.ts](../apps/api/src/business/modules/feed/budget.ts). They only work out the next state, so a whole day is tested in a second.
 
-- **Stop when nobody is watching.** No request for the current version in 5 minutes means no polling. The next visitor gets the last snapshot with its age and wakes the poller, which still polls only when the budget allows.
+- **Nobody watching, no polls.** There is no timer. Somebody who asks for the current version while an update is due starts it, after their own answer is sent. So after a quiet night the first visitor gets the last picture with its age, and a new one moments later.
 - **Trust the provider's count.** `X-Rate-Limit-Remaining` replaces our own estimate after every response.
 - **Hold back a fixed 400 credits**, not a share of what is left. A share shrinks with every poll, and a simulated day spent 3,992 credits that way.
 - **Learn when credits come back.** OpenSky says "daily" but not when. We assume midnight UTC until the count jumps up or a 429 tells us, and look once an hour even with nothing to spare.
-- **Remember across restarts.** The last poll and what it taught us are stored, and stopping waits for a poll that is under way, so restarting over and over can't spend credits.
-- **One poller.** We run one API process. Before there is a second, a Postgres advisory lock has to pick who polls. Until then two would still stay within the allowance, because both follow the provider's count.
+- **One poll at a time**, however many copies of the API there are. [How they agree](#many-copies-and-no-memory).
 - **On failure**: wait 10 s, then twice as long each time up to 10 minutes, with random variation. Never sooner than the budget allows. A 429 waits exactly as long as `X-Rate-Limit-Retry-After-Seconds` says. Viewers keep the last snapshot and see its age.
 - **Tokens** last 30 minutes. Refresh shortly before expiry, and share one refresh between callers.
 
@@ -74,15 +75,15 @@ adsb.lol can't replace OpenSky worldwide: covering the Earth in circles that siz
 
 ### 2. Building an update (`airspace`)
 
-Each poll produces a version, encoded once in a compact binary format: 16 bytes per aircraft. Its number is the time of observation, because a counter would start again after a restart and caches would serve the wrong picture. The last 5 stay available.
+Each poll produces a version, encoded once in a compact binary format: 16 bytes per aircraft. Its number is the time of observation, because a counter would start again after a restart and caches would serve the wrong picture. Those of the last 5 minutes stay available, and always the last 5.
 
 Aircraft whose position is over 255 seconds old are left out. In one real snapshot that was 190 of 5,201, the oldest by 4 hours. So are those on the ground, 901 of 8,177 in another. They are dropped after the recorded paths have seen them, because a landing is where a path ends.
 
-**Only flights with a known route are shown.** The service that publishes a picture first asks `flights` for the route of everybody in the air, and passes on who has one. In one real picture that was 5,332 of 8,665. [history.ts](../apps/api/src/business/service/history.ts)
+**Only flights with a known route are shown.** The service that publishes a picture first asks `flights` for the route of everybody in the air, and passes on who has one. In one real picture that was 5,332 of 8,665. [updates.ts](../apps/api/src/business/service/updates.ts)
 
 - **It is decided once, on the server**, so the globe, the list, the search and the count can't disagree, and nobody downloads aircraft they won't see.
 - **It looks at the rounded position**, the one visitors get. A route that fits only the exact one would otherwise be missing from the card.
-- **Without any routes, everybody is shown.** That is so until the first import is done, or if the database is gone when the API starts. An empty globe would be worse.
+- **Without any routes, everybody is shown.** That is so until the first import is done. An empty globe would be worse.
 - **Whether a picture is complete** is judged by all aircraft in it, and not by those shown. Otherwise the first picture with routes could look like a source in trouble.
 
 | Field | Bytes | Precision |
@@ -104,20 +105,23 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 
 | Request | Caching | Why |
 | --- | --- | --- |
-| `GET /v1/live` returns `{ version, observedAt, nextUpdateAt, source }` | A few seconds, shared | The only thing that changes |
+| `GET /v1/live` returns `{ version, observedAt, nextUpdateAt, answeredAt, source }` | A CDN keeps it until `nextUpdateAt`, for a minute at most. Then it sends the old one for another minute while it asks again, and for a day if we stop answering. Browsers always ask | The only thing that changes |
 | `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
 | `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels, search and the list |
 | `GET /v1/snapshots/:version/flights` | One year, `immutable`. 503 and not cached before the first import | Airlines, airports and routes, for search and the list |
-| `GET /`, the page | Browsers ask every time. A CDN keeps it for a minute, and for a day if we stop answering | A new version is seen at once |
+| `GET /v1/spare`, an older picture | 10 minutes | The only answer that needs no database |
+| `GET /`, the page | Vercel's CDN has the files, and no function runs | A new version is seen at once |
 | `GET /_next/static/…`, its scripts and styles | One year, `immutable` | Their names change with their content |
 | `GET /land/:version/:tile.bin` | One year, `immutable` | Finer land for the area in view |
-| `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found". 10 seconds if the database could not be asked | Asked only for the chosen aircraft |
+| `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found" | Asked only for the chosen aircraft |
 
 `nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
 
-**One process is the whole site.** Nothing on the page needs a server of its own, so Next.js builds it into plain files and the API serves them. [page.ts](../apps/api/src/controller/page.ts) A separate web server took up to 250 MB of memory to pass requests on, and was the first thing to fail under load. In development, `pnpm dev` still runs Next.js by itself, which passes `/api` on.
+**Nearly nobody reaches the API.** With an update every 96 seconds, each region of the CDN asks about 7 times per update: 4 times for the current version and once for each of its 3 files. That is about 1.4 requests a second if all 19 regions are busy, whether 100 or 100,000 people watch. Only clicks on aircraft add to it, because each has its own address. These numbers are worked out, not measured.
 
-**A CDN in front doesn't confuse the rest.** Its copy of `/v1/live` is at most 3 seconds old, so visitors still wake the poller. The browser adds the `Age` header to the time of the answer, so aircraft aren't drawn where they were. And because the first request for a version fills the CDN's copy, our traffic grows with the number of updates and not with the number of visitors.
+**The browser has to know how old an answer is**, or aircraft are drawn where they were. The obvious way is to add the `Age` header to the `Date` header. On two sites behind Vercel's CDN that gave two results: one had the time of the answer in `Date`, the other the current time. With the second, an aircraft would be up to 30 km too far ahead. So the answer itself says when it was made, and the browser adds `Age` to that.
+
+In development, and in `pnpm e2e`, there is no CDN. `pnpm dev` runs Next.js by itself, which passes `/api` on. The tests let the API serve the built page. [page.ts](../apps/api/src/controller/page.ts)
 
 ### 4. Drawing 10,000 aircraft
 
@@ -141,14 +145,14 @@ The sums exist twice, in the shader and in `motion.ts`. A browser test flies one
 | Routes | adsb.lol | 633,186 | 1 day |
 | Aircraft | Mictronics' database, as published by tar1090 | 601,816 | 7 days |
 
-- **Importing** streams each file into a new table in batches and then swaps it in, so a failed download leaves the old one in place. It then tries again an hour later. [directory-store.ts](../apps/api/src/data/directory-store.ts)
+- **Importing** streams each file into a new table in batches and then swaps it in, so a failed download leaves the old one in place. The next daily run tries again. [directory-store.ts](../apps/api/src/data/directory-store.ts)
 - **The simulated provider has its own small directory**, so tests and offline work download nothing.
 
 **Which leg.** Some callsigns cover several legs. EK412 is Dubai, Sydney, Christchurch, and 5% of routes are like it. We take the leg that fits the aircraft's position and heading best. If none fits, we show no route, because a wrong one is worse. The other legs are sent only for the chosen aircraft. [legs.ts](../apps/api/src/business/modules/flights/legs.ts)
 
-**The path flown** is put together in `airspace` from the updates we get anyway. OpenSky's `/tracks` would have cost credits for every click. In return, a path starts when we first saw the aircraft and is lost on a restart. It starts again after a landing or 15 minutes out of sight. A point is kept every 5 minutes and at every turn. [paths.ts](../apps/api/src/business/modules/airspace/paths.ts)
+**The path flown** is put together in Postgres from the updates we get anyway. OpenSky's `/tracks` would have cost credits for every click. In return, a path starts when we first saw the aircraft. It starts again after a landing or 15 minutes out of sight. A point is kept every 5 minutes and at every turn. The rules are in one SQL statement and not in the business layer, because otherwise all 10,000 paths would travel to the API and back with each update. [track-store.ts](../apps/api/src/data/track-store.ts)
 
-**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. What was looked up for one version is remembered for the next, so only flights that are new, or that have no route, need the database. [memory.ts](../apps/api/src/business/modules/flights/memory.ts) Until the first import is done, the answer is a 503 that nobody may cache.
+**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. It is made and saved together with the version. A copy of the API that made the last version remembers what it looked up, so it asks only about new flights. [memory.ts](../apps/api/src/business/modules/flights/memory.ts) Until the first import is done, the answer is a 503 that nobody may cache.
 
 **Search runs in the browser** from that file, so typing causes no requests. Like everything that exists per aircraft, it stays in typed arrays. [search.ts](../apps/web/lib/search.ts)
 
@@ -193,17 +197,46 @@ Closer in, two things appear: callsigns beside the aircraft, and six more land d
 
 **Turning slows down as you get closer**, or a small movement of the mouse would throw the view across a continent.
 
+## Many copies and no memory
+
+Vercel starts copies of the API when people ask and stops them when they don't. Several can run at once, none knows of the others, and each can vanish as soon as its answer is sent. **So every request is treated as if the server had just restarted.** Four things follow.
+
+**1. A visit is the alarm clock.** A timer in a paused copy doesn't ring. `GET /v1/live` answers first and then starts an update if one is due. `waitUntil` tells Vercel to let it finish. [main.ts](../apps/api/src/main.ts)
+
+**2. Copies must agree on who polls.** If each looks whether a poll is due and then polls, all that look at the same moment will poll. In a test, 50 of 50 did, for 200 credits. So looking and claiming are one step: the row in `poll_state` has a number that goes up with each change, and a copy may change it only if the number is still the one it read. 50 tried, 1 succeeded. [feed-store.ts](../apps/api/src/data/feed-store.ts)
+
+```sql
+insert into poll_state (…) values (…)
+on conflict (source) do update set …
+where poll_state.revision = excluded.revision - 1
+returning 1
+```
+
+- **The credits are taken with the claim**, before asking. A copy that vanishes can lose a picture, but not the count.
+- **A claim runs out after 35 seconds**, 5 more than a poll may take. Then somebody else may try.
+- **Whoever comes back late changes nothing**, because the number has gone up meanwhile.
+- **The picture is saved before the claim is released.** Otherwise a visitor in between would be told that the next update is 96 seconds away.
+
+**3. Memory is split into truth and cache.** The question is what happens if it is lost. If something would be wrong, it is in Postgres: credits, versions, paths. If something would only be slower, it stays in memory: the last 3 versions, and the airlines and routes of the last one.
+
+**4. Nothing repeats by itself.** The airlines and routes are refreshed by Vercel's daily schedule, which has to send a secret. On your own computer it happens at the start.
+
+**What it costs.** Without the database there are no new positions, which the `railway` branch still has. And a picture comes up to 10 seconds later, because somebody has to ask before anybody polls. The aircraft keep moving meanwhile.
+
+**The spare picture** is for the worst case: the database is down and the CDN has nothing, as just after a deployment. Every half hour the newest picture is also written to a file store outside the database. The page asks for it only if it has nothing else to show. [spare-store.ts](../apps/api/src/data/spare-store.ts)
+
 ## When something fails
 
 | What fails | What happens | Tested in |
 | --- | --- | --- |
 | The provider, for an hour | The last picture stays, with its real age. We try less and less often, up to every 10 minutes | `live.test.ts`, `outage.test.ts` |
 | The provider sends under half of the aircraft | We keep the last picture for up to 10 minutes, because the sky doesn't empty that fast. After that, half a picture is better than an old one | `airspace.test.ts` |
-| The database is gone | Positions never needed it. The flight list and paths come from memory. Type and registration are missing | `outage.db.test.ts` |
-| The database is frozen | The same, after waiting 2 seconds. Only questions about one aircraft or a new flight wait | `outage.db.test.ts` |
+| The database is gone or frozen | The CDN goes on with the last answers for up to a day. Who has nothing to look at gets the spare picture. No new positions, because without the database nobody can claim a poll | `outage.db.test.ts`, `live-feed.test.ts` |
+| A copy of the API vanishes during a poll, or the database does | The credits stay counted. Everybody waits until 35 seconds after the poll began, then another may try | `feed.test.ts`, `outage.db.test.ts` |
 | Our API | The page keeps what it has and tries again | `outage.test.ts` |
 
-- **Half an answer is kept for 10 seconds.** Long enough to protect a database in trouble, and short enough that the whole answer soon replaces it.
+- **A failure must look like one.** Every answer we can't give is an error that no cache may keep. An empty answer would replace the good one in the CDN.
+- **The page asks less and less often** while an update is due and doesn't come, up to once a minute. A CDN that answers for a broken server would otherwise get 30 times the usual requests.
 - **Error messages stay in the log.** Visitors get one general sentence that nobody may cache.
 - **The log holds only what goes wrong.** Two lines for each request would be 36 GB a day at 1,000 requests a second, and cost a fifth of the processor time.
 
@@ -231,7 +264,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 
 | Technique | What goes wrong without it | Phase |
 | --- | --- | --- |
-| Sharing one request between simultaneous callers | Everybody asks for a new version at once, and each makes the flight list again. Done for that. Looking up one aircraft is too quick to need it | 1, 4 |
+| Sharing one request between simultaneous callers | Everybody asks for a new version at once, and each question goes to the database. **Done** | 1, 4 |
 | Remembering what the last version looked up | Every version asks the database about thousands of flights it already knew. **Done** | 5 |
 | Not logging every request | 36 GB of log a day at 1,000 requests a second. **Done** | 5 |
 | Knowing the price list | Any box over 400 square degrees costs the same 4 credits as the whole world, so "just the visible area" often saves nothing | 1 |
@@ -257,10 +290,10 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | WebSocket or server-sent events | Data changes every 16 to 96 s, and open connections can't be cached by a CDN | Updates come faster than about every 5 s |
 | Search on the server | Every keystroke would be a request, and the browser already needs the callsigns for the list | We search flights that aren't in the air |
 | Callsigns in tiles | All of them together are 29 KB, and a view's tiles would be 20 requests for 21 KB | Labels carry much more than a callsign |
-| Redis | One process holds one 160 KB snapshot | More than one API instance needs the same live state |
+| Redis | The copies of the API share their state through Postgres, which is asked about once a minute per region of the CDN | The database becomes the slowest part |
 | WebGPU | For many copies of one shape, it draws no faster than WebGL | We simulate on the GPU |
 | Storing every position | About 9 million rows a day | We build history playback |
-| Next.js route handlers as the API | The poller needs one long-running process | Never, for the poller |
+| Next.js route handlers as the API | The API is its own service, with its own layers and tests | The page needs data while it is being built |
 
 ## Storage
 
@@ -269,7 +302,10 @@ Postgres holds what is slow to fetch or must survive a restart. Tables are added
 | Table | Purpose | Phase |
 | --- | --- | --- |
 | `poll` | Each poll: time, provider, credits left, aircraft count, duration | 1 |
-| `snapshot` | The latest one from each source, with its callsigns, so a restart isn't empty and doesn't spend credits | 1 |
+| `poll_state` | One row for each source: credits, failures, and who is polling until when | 7 |
+| `version` | The last few pictures, compressed and ready to send | 7 |
+| `track` | The path flown by each aircraft in the air | 7 |
+| `snapshot` | Unused here. The `railway` branch needs it, and both can share a local database | 1 |
 | `aircraft` | Type and registration | 4 |
 | `route` | The airports each callsign flies to, in order | 4 |
 | `airport`, `airline` | Codes, names, cities and places | 4 |
@@ -294,9 +330,9 @@ It started as Aceternity's globe. What we changed, and why:
 | Risk | What we know | What we do |
 | --- | --- | --- |
 | OpenSky is unreachable from some networks | With a VPN on, every connection from the development Mac timed out. Without it, all of them worked | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
-| OpenSky refuses the hosting provider's address | Not confirmed either way | Same test. The poller can run somewhere else and push snapshots |
+| OpenSky refuses the hosting provider's address | It says that it may block AWS, where Vercel's functions run. Not tried | Same test. Until then the public site shows simulated aircraft |
 | Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
 | Routes missing or wrong | 62% to 75% of airborne aircraft have a route that fits. About 1 in 20 listed routes can't be right | Leave out those without one, and label airport lists "with a known route" |
-| One of the four files moves or changes its format | Each has a single publisher | The old copy stays. The API logs a warning every hour |
+| One of the four files moves or changes its format | Each has a single publisher | The old copy stays. The API logs a warning every day |
 | Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
 | 10,000 aircraft is a guess at the peak | On 2027-01-01, a public holiday, there were about 5,300 around 09:00 UTC and 7,794 at 13:41 UTC. 7,528 of those were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |

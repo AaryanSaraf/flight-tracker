@@ -1,9 +1,7 @@
-import { type Live, liveSchema, readSnapshot, type Snapshot } from "@flight-tracker/contracts";
+import { type Live, liveSchema, readSnapshot, type Snapshot, spareSchema } from "@flight-tracker/contracts";
 
 /** Spreads visitors out, or every browser would ask in the same second. */
 const MAX_RANDOM_MS = 3_000;
-/** How far off our idea of the server's time can be. Asking too early gets the old picture again. */
-const CLOCK_ERROR_MS = 500;
 /** About what the API needs for a new picture when nobody was watching before. */
 const MIN_WAIT_MS = 2_000;
 const MAX_WAIT_MS = 60_000;
@@ -28,10 +26,12 @@ export type LiveFeed = {
 
 type Page = Pick<Document, "hidden" | "addEventListener" | "removeEventListener">;
 
-/** When the server answered, by its own clock. `Age` is how long a cache has held the answer since. */
-function serverTime(headers: Headers): number {
-  // Date has no fractions, so on average it is half a second behind.
-  return Date.parse(headers.get("date") ?? "") + CLOCK_ERROR_MS + 1_000 * Number(headers.get("age") ?? 0);
+/**
+ * What the server's clock says now. `Age` is how long a cache has held the answer. The `Date` header would be
+ * simpler, but some of Vercel's answers from a cache have the time of the answer there and some the current one.
+ */
+function serverTime(live: Live, headers: Headers): number {
+  return 1_000 * (live.answeredAt + Number(headers.get("age") ?? 0));
 }
 
 /**
@@ -60,9 +60,9 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
   async function update(signal: AbortSignal): Promise<Live> {
     const askedAt = Date.now();
     const response = await get("live", { signal, cache: "no-store" });
-    const offset = serverTime(response.headers) - (askedAt + Date.now()) / 2;
-    if (Number.isFinite(offset)) clockOffsetMs = offset;
+    const answeredAt = (askedAt + Date.now()) / 2;
     const live = liveSchema.parse(await response.json());
+    clockOffsetMs = serverTime(live, response.headers) - answeredAt;
 
     let snapshot = state.latest?.snapshot;
     if (!snapshot || live.version !== state.latest?.live.version) {
@@ -74,6 +74,17 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
     return live;
   }
 
+  /** An older picture, kept where it can be had without the database. Better than an empty globe. */
+  async function showSpare(signal: AbortSignal) {
+    try {
+      const { live, world } = spareSchema.parse(await (await get("spare", { signal })).json());
+      const snapshot = readSnapshot(Uint8Array.from(atob(world), (letter) => letter.charCodeAt(0)).buffer);
+      if (!signal.aborted && !state.latest) set({ latest: { live, snapshot }, failing: true });
+    } catch {
+      // Then the globe stays empty, and the page already says that something is wrong.
+    }
+  }
+
   function start() {
     const page = options.page?.() ?? document;
     const stopped = new AbortController();
@@ -81,6 +92,8 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
     let dueAt = 0;
     let busy = false;
     let failures = 0;
+    /** How often in a row an update was due and there was nothing new. */
+    let unchanged = 0;
 
     function schedule() {
       clearTimeout(timer);
@@ -91,16 +104,23 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
     async function run() {
       busy = true;
       let wait: number;
+      const before = state.latest?.live.version;
+      const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(GIVE_UP_MS)]);
       try {
-        const live = await update(AbortSignal.any([stopped.signal, AbortSignal.timeout(GIVE_UP_MS)]));
+        const live = await update(signal);
         failures = 0;
-        const untilNext = (live.nextUpdateAt - now()) * 1_000 + CLOCK_ERROR_MS;
-        wait = Math.max(MIN_WAIT_MS, untilNext) + Math.random() * MAX_RANDOM_MS;
+        unchanged = live.version === before ? unchanged + 1 : 0;
+        const untilNext = (live.nextUpdateAt - now()) * 1_000;
+        // A new picture takes a moment. If it still isn't there, a cache may be answering for a server in
+        // trouble, and asking often would only cost requests.
+        const patience = Math.min(MAX_WAIT_MS, MIN_WAIT_MS * 2 ** Math.max(0, unchanged - 1));
+        wait = Math.max(patience, untilNext) + Math.random() * MAX_RANDOM_MS;
       } catch {
         if (stopped.signal.aborted) return;
         // The reason doesn't change what we do, and the browser's console already shows failed requests.
         wait = Math.min(MAX_WAIT_MS, MIN_WAIT_MS * 2 ** failures++);
         set({ ...state, failing: failures > 1 });
+        if (failures > 1 && !state.latest) await showSpare(stopped.signal);
       }
       busy = false;
       dueAt = Date.now() + wait;
