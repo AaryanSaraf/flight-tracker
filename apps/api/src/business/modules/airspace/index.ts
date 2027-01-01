@@ -99,6 +99,8 @@ export function createAirspace(deps: {
 }): Airspace {
   const { source, store } = deps;
   const versions = new Map<number, Promise<SavedVersion | null>>();
+  /** Unpacking takes longer than all else about a click, and people click on the same version. */
+  const unpacked = new WeakMap<SavedVersion, { world: Snapshot; callsigns: ArrayBuffer }>();
   let asking: Promise<Newest> | undefined;
 
   function newest() {
@@ -129,7 +131,12 @@ export function createAirspace(deps: {
       const last = (await newest()).version;
       const files = last && (await version(last.observedAt));
       if (!files) return null;
-      return findAircraft(readSnapshot(unpack(files.world)), unpack(files.callsigns), icao24);
+      const plain = unpacked.get(files) ?? {
+        world: readSnapshot(unpack(files.world)),
+        callsigns: unpack(files.callsigns),
+      };
+      unpacked.set(files, plain);
+      return findAircraft(plain.world, plain.callsigns, icao24);
     },
   };
 }
