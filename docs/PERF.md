@@ -29,6 +29,9 @@ What each change did:
 
 Also checked: the globe turns 2.0° a second at 60 and at 750 frames a second, and starts again 10.4 to 10.6 seconds after it is let go. Six updates of 10,000 aircraft left the number of GPU buffers unchanged.
 
+Without a graphics chip, Chrome draws on the processor. The M1 then manages 7 frames a second with no
+aircraft, 4.7 with 5,000 and 4 with 10,000, so most of that time goes on the globe and not on the aircraft.
+
 Not measured: a phone, a slower laptop, Safari and Firefox.
 
 ## Size of one world update

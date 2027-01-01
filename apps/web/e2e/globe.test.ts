@@ -98,6 +98,20 @@ test.describe("with one aircraft, and the globe still", () => {
     await page.waitForTimeout(1_000);
     expect((await findAircraft(page)).count).toBe(0);
   });
+
+  test("the keyboard turns and zooms the globe", async ({ page }) => {
+    await serve(page, 0, { latitude: 30 });
+    await page.goto("/");
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+    const globe = page.getByRole("application", { name: /globe/i });
+    await globe.focus();
+    for (let i = 0; i < 3; i++) await globe.press("ArrowRight");
+    await expect.poll(async () => (await findAircraft(page)).right).toBeLessThan(-55);
+
+    const { count } = await findAircraft(page);
+    for (let i = 0; i < 15; i++) await globe.press("+");
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(count * 2);
+  });
 });
 
 test("the globe turns by itself, stops when touched, and turns again when asked to", async ({ page }) => {
@@ -124,20 +138,6 @@ test("the globe turns by itself, stops when touched, and turns again when asked 
   await page.getByRole("radio", { name: "off" }).click();
   await page.waitForTimeout(200);
   expect(Math.abs(await movedIn(1_000))).toBeLessThan(0.5);
-});
-
-test("the keyboard turns and zooms the globe", async ({ page }) => {
-  await serve(page, 0, { latitude: 30 });
-  await page.goto("/");
-  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
-  const globe = page.getByRole("application", { name: /globe/i });
-  await globe.focus();
-  for (let i = 0; i < 3; i++) await globe.press("ArrowRight");
-  await expect.poll(async () => (await findAircraft(page)).right).toBeLessThan(-55);
-
-  const { count } = await findAircraft(page);
-  for (let i = 0; i < 15; i++) await globe.press("+");
-  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(count * 2);
 });
 
 test("without WebGL, the rest of the page still works", async ({ page }) => {
