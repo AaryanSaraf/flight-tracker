@@ -329,7 +329,9 @@ test("searching and choosing", async ({ playwright, baseURL }) => {
   };
   await during("typing", () => box.pressSequentially("airline number 12", { delay: 60 }));
   await during("choosing an airline", () => box.press("Enter"));
-  await during("choosing a flight", () => page.getByRole("listitem").nth(2).getByRole("button").click());
+  // Clicked from inside the page: working out where to click from outside blocks the page for 50 ms by itself.
+  const row = page.getByRole("listitem").nth(2).getByRole("button");
+  await during("choosing a flight", () => row.evaluate((button: HTMLElement) => button.click()));
   await reset(page);
   await drag(page, 6);
   const { gpu, blocks: dragging } = await read(page);
