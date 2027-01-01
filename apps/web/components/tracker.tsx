@@ -112,6 +112,7 @@ export function Tracker() {
       </header>
       <main className="grid min-h-0 grid-rows-[1fr_1fr] md:grid-cols-[26rem_1fr] md:grid-rows-1">
         <FlightPanel
+          feed={feed}
           latest={latest}
           bookState={bookState}
           typed={typed}
