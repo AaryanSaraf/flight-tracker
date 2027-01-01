@@ -7,7 +7,7 @@ This is a learning and portfolio project. Performance work is a goal in itself, 
 ## What a visitor can do
 
 1. See aircraft worldwide moving smoothly, not jumping at each update.
-2. Rotate and zoom the globe without stutter.
+2. Rotate and zoom the globe without stutter. Closer in, callsigns appear beside the aircraft and the land gets finer.
 3. Select an aircraft, on the globe or from a list, and see callsign, airline, type, altitude, speed, route and progress.
 4. Search by callsign, flight number, airline or airport, in one box.
 5. Tell how old the data is, and that it is stale if the source is down.
@@ -31,7 +31,7 @@ Typing shows matches in three groups: flights, airlines and airports.
 
 ### The turning globe
 
-- It turns on arrival, about once every 3 minutes at normal speed. One turn takes 6 minutes at slow and 1 at fast.
+- It turns on arrival, about once every 90 seconds at normal speed. One turn takes 3 minutes at slow and 30 seconds at fast.
 - A control offers off, slow, normal and fast. It changes the globe's turning, never the aircraft.
 - Any drag, zoom, click, arrow or zoom key on the globe or use of search stops it at once, and the globe follows the visitor.
 - It starts again 10 seconds after the last input, but not while an aircraft is selected, a search is active, or the view is zoomed in closer than the opening view.

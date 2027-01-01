@@ -34,6 +34,47 @@ aircraft, 4.7 with 5,000 and 4 with 10,000, so most of that time goes on the glo
 
 Not measured: a phone, a slower laptop, Safari and Firefox.
 
+## Looking closer
+
+Zoomed in there are callsigns and finer land, both loaded when they are needed. Measured with the 8,177 aircraft of one real snapshot, on a connection slowed down to 10 Mbit/s with 100 ms delay.
+
+How far to look ahead, in a scripted minute of dragging and zooming in which about 61 land tiles come into view:
+
+| Look ahead | There before it came into view | Middle wait for the others | Downloaded | Cancelled |
+| --- | --- | --- | --- | --- |
+| Not at all | 0% | 217 ms | 195 KB | |
+| 300 ms | 61% | | 180 KB | |
+| 500 ms | 77% | | 189 KB | 14 |
+| **1 second** | **95%** | 121 ms | 210 KB | 58 |
+| 1 second, and a guess is kept for that second | **95%** | 117 ms | 207 KB | 2 |
+
+The last row is what we use. In the others, every request was cancelled after 200 ms without being wanted. Zooming in step by step, each step expected more detail and each rest didn't, so the same file was asked for up to three times. The price is 20 tiles that were never seen instead of 15.
+
+What each choice was compared with:
+
+| Choice | Instead of | |
+| --- | --- | --- |
+| Callsigns in one file, 29 KB | Tiles: about 20 requests for 21 KB in one view | One file |
+| Land in tiles of 15°, 12 to 27 requests for 37 to 104 KB in a view | 10°: 13 to 48 requests for 23 to 81 KB. 30°: 9 to 15 for 73 to 187 KB. One file: 185 KB | Tiles of 15° |
+| Working out which labels fit over several frames | In one go: blocked the page for 71 ms. Since then none over 50 ms, with the exception below | Kept |
+| Waiting 200 ms before cancelling what left the view | At once: 114 requests cancelled for 53 that arrived | Kept |
+| Preparing the label shader in advance | No difference that could be measured | **Taken out** |
+
+What it costs to draw, in time on the GPU:
+
+| | Middle | 95% |
+| --- | --- | --- |
+| Opening view | 4.1 ms | 4.3 ms |
+| Closest zoom, callsigns and finer land | 4.6 ms | 4.8 ms |
+
+Both were measured one after the other. With the battery nearly empty, the same frames took 7.7 and 6.0 ms at 95%.
+
+The first visit downloads 517 KB, 8 KB more than after phase 2, and still has no block over 50 ms.
+
+**Not explained**: in one of 10 runs of this test the page was blocked once for 383 ms. It did not come back in the 9 runs after that, so the cause is unknown.
+
+Also checked: six updates while zoomed in left the number of GPU buffers unchanged, and the labels didn't flicker.
+
 ## Size of one world update
 
 One real OpenSky snapshot from 2027-01-01, 5,011 aircraft.

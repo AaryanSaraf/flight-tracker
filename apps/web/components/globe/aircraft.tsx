@@ -1,11 +1,12 @@
 "use client";
 
-import type { Snapshot } from "@flight-tracker/contracts";
+import { readCallsigns, type Snapshot } from "@flight-tracker/contracts";
 import airport from "@mapbox/maki/icons/airport.svg" with { type: "text" };
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useState } from "react";
 import {
   type BufferGeometry,
+  Group,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
@@ -13,10 +14,16 @@ import {
   ShapeGeometry,
 } from "three";
 import { SVGLoader } from "three/addons/loaders/SVGLoader.js";
+import type { Callsigns } from "@/lib/callsigns";
+import { createDetailLoader } from "@/lib/detail-loader";
 import type { LiveFeed } from "@/lib/live-feed";
 import { correctionsFor, type Shown } from "@/lib/motion";
+import { kilometresPerPixel } from "@/lib/view";
 import { createAircraftMaterial } from "./aircraft-material";
+import { createPoseUniforms } from "./aircraft-pose";
 import { EARTH_RADIUS } from "./earth";
+import { useForecast } from "./forecast";
+import { createLabels, LABELS_BELOW } from "./labels";
 
 const GLIDE_SECONDS = 1.2;
 
@@ -42,10 +49,13 @@ function iconPixels(height: number): number {
 
 function createLayer() {
   const shape = planeShape();
-  const { material, uniforms } = createAircraftMaterial();
+  const pose = createPoseUniforms();
+  const { material, uniforms } = createAircraftMaterial(pose);
+  const labels = createLabels(pose);
   const mesh = new Mesh<BufferGeometry>(new InstancedBufferGeometry(), material);
   // It is always around the whole Earth, so there is nothing to work out.
   mesh.frustumCulled = false;
+  const group = new Group().add(mesh, labels.mesh);
   let shown: Shown | undefined;
   let arrivedAt = 0;
 
@@ -55,7 +65,7 @@ function createLayer() {
   };
 
   return {
-    mesh,
+    group,
 
     /** `now` is in Unix seconds, here and below. */
     show(snapshot: Snapshot, now: number) {
@@ -79,55 +89,95 @@ function createLayer() {
       // GPU memory isn't garbage collected.
       mesh.geometry.dispose();
       mesh.geometry = geometry;
+      labels.show(snapshot, geometry);
       shown = { snapshot, corrections, glide: 1 };
       arrivedAt = now;
     },
 
-    /** Returns true while aircraft are gliding, when every frame is different. */
-    update(camera: PerspectiveCamera, viewHeight: number, now: number): boolean {
+    name: labels.rename,
+
+    /** Returns true while the next frame will be different: aircraft are gliding, or labels are on their way. */
+    update(camera: PerspectiveCamera, view: { width: number; height: number; dpr: number }, now: number) {
       if (!shown) return false;
       const height = camera.position.length() - EARTH_RADIUS;
-      const unitsPerPixel = (2 * height * Math.tan((camera.fov * Math.PI) / 360)) / viewHeight;
-      uniforms.seconds.value = now - shown.snapshot.observedAt;
-      uniforms.glide.value = glideAt(now);
+      const unitsPerPixel = (2 * height * Math.tan((camera.fov * Math.PI) / 360)) / view.height;
+      pose.seconds.value = now - shown.snapshot.observedAt;
+      pose.glide.value = glideAt(now);
       uniforms.size.value = iconPixels(height) * unitsPerPixel;
-      return uniforms.glide.value > 0;
+      const scale = kilometresPerPixel(camera, view.height, EARTH_RADIUS);
+      const moreLabels = labels.update(scale, iconPixels(height), view, now);
+      return pose.glide.value > 0 || moreLabels;
     },
 
     dispose() {
       mesh.geometry.dispose();
       shape.dispose();
       material.dispose();
+      labels.dispose();
     },
   };
 }
 
+/** Most of a visit is spent looking at the whole Earth, without names, so they only come for a closer look. */
+function createCallsignLoader(feed: LiveFeed, onLoad: (version: number, callsigns: Callsigns) => void) {
+  return createDetailLoader<number, Callsigns>({
+    name: "wait for callsigns",
+    onLoad,
+    async load(version, request) {
+      const count = feed.state().latest?.snapshot.count ?? 0;
+      const response = await fetch(`/api/v1/snapshots/${version}/callsigns`, request);
+      if (!response.ok) throw new Error(`The callsigns answered ${response.status}`);
+      return readCallsigns(await response.arrayBuffer(), count);
+    },
+  });
+}
+
 export function Aircraft({ feed }: { feed: LiveFeed }) {
   const invalidate = useThree((three) => three.invalidate);
-  const [layer, setLayer] = useState<ReturnType<typeof createLayer>>();
+  const forecast = useForecast();
+  const [parts, setParts] = useState<{
+    layer: ReturnType<typeof createLayer>;
+    loader: ReturnType<typeof createCallsignLoader>;
+  }>();
 
   useEffect(() => {
-    const created = createLayer();
-    let current: Snapshot | undefined;
+    const layer = createLayer();
+    let version: number | undefined;
     const showLatest = () => {
-      const snapshot = feed.state().latest?.snapshot;
-      if (!snapshot || snapshot === current) return;
-      current = snapshot;
-      created.show(snapshot, feed.now());
+      const { latest } = feed.state();
+      if (!latest || latest.live.version === version) return;
+      version = latest.live.version;
+      layer.show(latest.snapshot, feed.now());
       invalidate();
     };
+    const loader = createCallsignLoader(feed, (named, callsigns) => {
+      if (named !== version) return;
+      layer.name(callsigns);
+      invalidate();
+    });
     showLatest();
-    setLayer(created);
+    setParts({ layer, loader });
     const unsubscribe = feed.subscribe(showLatest);
     return () => {
       unsubscribe();
-      created.dispose();
+      loader.stop();
+      layer.dispose();
     };
   }, [feed, invalidate]);
 
-  useFrame(({ camera, size }) => {
-    if (layer?.update(camera as PerspectiveCamera, size.height, feed.now())) invalidate();
+  useFrame((state) => {
+    if (!parts) return;
+    const camera = state.camera as PerspectiveCamera;
+    const view = { ...state.size, dpr: state.viewport.dpr };
+    if (parts.layer.update(camera, view, feed.now())) invalidate();
+
+    const version = feed.state().latest?.live.version;
+    const closeEnough = (from: PerspectiveCamera) =>
+      kilometresPerPixel(from, view.height, EARTH_RADIUS) < LABELS_BELOW;
+    const wanted = new Set(version === undefined ? [] : [version]);
+    const none = new Set<number>();
+    parts.loader.want(closeEnough(camera) ? wanted : none, closeEnough(forecast(camera)) ? wanted : none);
   });
 
-  return layer ? <primitive object={layer.mesh} /> : null;
+  return parts ? <primitive object={parts.layer.group} /> : null;
 }

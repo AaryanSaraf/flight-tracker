@@ -1,5 +1,5 @@
 /** Minutes for one full turn of the globe. */
-export const SPIN_MINUTES = { off: Number.POSITIVE_INFINITY, slow: 6, normal: 3, fast: 1 } as const;
+export const SPIN_MINUTES = { off: Number.POSITIVE_INFINITY, slow: 3, normal: 1.5, fast: 0.5 } as const;
 
 export type SpinSpeed = keyof typeof SPIN_MINUTES;
 

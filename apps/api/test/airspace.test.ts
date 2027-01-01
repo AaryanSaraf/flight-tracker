@@ -30,13 +30,14 @@ test("keeps callsigns in the same order as the aircraft", () => {
       { icao24: "b00000", callsign: "" },
     ),
   );
-  const snapshot = readSnapshot(Uint8Array.from(version?.world ?? []).buffer);
+  const snapshot = readSnapshot(Uint8Array.from(version?.worldFile.plain ?? []).buffer);
   const order = [0, 1, 2].map((i) => [aircraftAt(snapshot, i).icao24, version?.callsigns[i]]);
   expect(order).toEqual([
     ["a00000", "FIRST"],
     ["b00000", ""],
     ["c00000", "THIRD"],
   ]);
+  expect(version?.callsignFile.plain.toString("latin1")).toBe("FIRST           THIRD   ");
 });
 
 test("leaves out aircraft whose position is too old to be useful", () => {
@@ -66,11 +67,12 @@ test("keeps the last few versions, not all of them", () => {
 });
 
 test("restores a saved version exactly, and refuses one that is damaged", () => {
-  const saved = createAirspace().publish(at(100, {}, { icao24: "a00000" }));
-  if (!saved) throw new Error("expected a version");
+  const version = createAirspace().publish(at(100, {}, { icao24: "a00000" }));
+  if (!version) throw new Error("expected a version");
+  const saved = { world: version.worldFile.plain, callsigns: version.callsigns };
   const restarted = createAirspace();
   restarted.restore(saved);
-  expect(restarted.current()).toEqual(saved);
+  expect(restarted.current()).toEqual(version);
 
   expect(() => createAirspace().restore({ ...saved, callsigns: ["ONE"] })).toThrow(/2 aircraft/);
   expect(() => createAirspace().restore({ ...saved, world: saved.world.subarray(1) })).toThrow();

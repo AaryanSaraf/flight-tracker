@@ -1,7 +1,10 @@
-import { encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
+import { encodeCallsigns, encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
 import { expect, type Page, test } from "@playwright/test";
 
 const AIRCRAFT = 10_000;
+/** About a good mobile connection. */
+const LATENCY_MS = 100;
+const BYTES_PER_SECOND = 10_000_000 / 8;
 const TARGETS = { frameMs: 16.7, blockMs: 50, downloadKB: 600 };
 
 /** The same invented aircraft every time, spread over the whole Earth. */
@@ -47,6 +50,14 @@ async function invent(page: Page, updateSeconds: number) {
       body: Buffer.from(encodeSnapshot(observedAt, aircraft)),
     });
   });
+  await page.route("**/api/v1/snapshots/*/callsigns", async (route) => {
+    // The land comes from a real server, over the slow network below. This answer doesn't.
+    await new Promise((resolve) => setTimeout(resolve, LATENCY_MS));
+    await route.fulfill({
+      contentType: "application/octet-stream",
+      body: Buffer.from(encodeCallsigns(aircraft.map((_, i) => `TEST${i}`))),
+    });
+  });
   return {
     stop() {
       stopped = true;
@@ -63,6 +74,7 @@ async function instrument(page: Page) {
       drawn: 0,
       draws: 0,
       releasedAt: 0,
+      gpu: [] as number[],
     };
     Object.assign(window, { counts });
     window.addEventListener("pointerup", () => {
@@ -71,6 +83,29 @@ async function instrument(page: Page) {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) counts.blocks.push(entry.duration);
     }).observe({ type: "longtask", buffered: true });
+
+    // How long the GPU itself works on each frame. Unlike the time between frames, this doesn't depend on the
+    // screen, or on Chrome halving the frame rate to save an almost empty battery.
+    let timing = false;
+    let unread: WebGLQuery[] = [];
+    function timeFrame(gl: WebGL2RenderingContext) {
+      const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+      const query = gl.createQuery();
+      if (!timer || timing || !query) return;
+      timing = true;
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      // three.js draws a whole frame in one go, so this runs right after it.
+      queueMicrotask(() => {
+        gl.endQuery(timer.TIME_ELAPSED_EXT);
+        timing = false;
+        unread = [...unread, query].filter((one) => {
+          if (!gl.getQueryParameter(one, gl.QUERY_RESULT_AVAILABLE)) return true;
+          counts.gpu.push(gl.getQueryParameter(one, gl.QUERY_RESULT) / 1e6);
+          gl.deleteQuery(one);
+          return false;
+        });
+      });
+    }
 
     let drewThisFrame = false;
     for (const name of [
@@ -81,6 +116,7 @@ async function instrument(page: Page) {
     ] as const) {
       const original = WebGL2RenderingContext.prototype[name] as (...args: number[]) => void;
       WebGL2RenderingContext.prototype[name] = function (this: WebGL2RenderingContext, ...args: number[]) {
+        if (!timing) timeFrame(this);
         counts.draws++;
         drewThisFrame = true;
         return original.apply(this, args);
@@ -106,6 +142,7 @@ type Counts = {
   drawn: number;
   draws: number;
   releasedAt: number;
+  gpu: number[];
 };
 const read = (page: Page) => page.evaluate(() => (window as unknown as { counts: Counts }).counts);
 const reset = (page: Page) =>
@@ -115,6 +152,7 @@ const reset = (page: Page) =>
     counts.frames.length = 0;
     counts.drawn = 0;
     counts.draws = 0;
+    counts.gpu.length = 0;
   });
 
 /** The middle of an uneven number of values. */
@@ -213,6 +251,7 @@ test("drawing 10,000 aircraft", async ({ page }) => {
     "frame while dragging, median ms": percentile(dragging.frames, 0.5).toFixed(1),
     "frame while dragging, 95% ms": frameMs.toFixed(1),
     "frame while turning, 95% ms": percentile(turning.frames, 0.95).toFixed(1),
+    "GPU time per frame, 95% ms": percentile(turning.gpu, 0.95).toFixed(1),
     "draw calls per frame": Math.round(dragging.draws / Math.max(1, dragging.drawn)),
     "frames drawn per second, left alone": still.drawn / 4,
   });
@@ -220,4 +259,103 @@ test("drawing 10,000 aircraft", async ({ page }) => {
   expect.soft(gpu, "a real GPU, or the numbers mean nothing").not.toMatch(/SwiftShader|llvmpipe/i);
   expect.soft(frameMs).toBeLessThanOrEqual(TARGETS.frameMs);
   expect.soft(longest(dragging.blocks)).toBeLessThanOrEqual(TARGETS.blockMs);
+});
+
+/** Somebody who zooms in on Africa, flicks the map around, looks along a coast, and then goes somewhere else. */
+async function explore(page: Page) {
+  const pause = (ms: number) => page.waitForTimeout(ms);
+  const zoom = async (notches: number) => {
+    for (let i = 0; i < Math.abs(notches); i++) {
+      await page.mouse.wheel(0, notches > 0 ? -100 : 100);
+      await pause(40);
+    }
+  };
+  const pull = async (x: number, y: number, ms: number) => {
+    const steps = Math.round(ms / 16);
+    await page.mouse.move(720 - x / 2, 480 - y / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(720 - x / 2 + (x * i) / steps, 480 - y / 2 + (y * i) / steps);
+      await pause(16);
+    }
+    await page.mouse.up();
+  };
+
+  await page.mouse.move(720, 480);
+  await zoom(30);
+  await pause(1_000);
+  for (const [x, y] of [
+    [-600, 0],
+    [-600, 200],
+    [0, 500],
+    [500, 300],
+    [500, 0],
+    [0, -500],
+  ] as const) {
+    await pull(x, y, 300);
+    await pause(700);
+  }
+  await pull(-900, 0, 2_000);
+  await pause(500);
+  await zoom(-20);
+  await pull(-700, 100, 400);
+  await pause(300);
+  await zoom(25);
+  await pull(600, 200, 300);
+  await pause(1_500);
+}
+
+test("looking closer", async ({ playwright, baseURL }) => {
+  // At the screen's own pace, without the settings in the configuration: drawing as fast as possible fills the
+  // GPU's queue, and then every question to it takes up to seconds.
+  const browser = await playwright.chromium.launch({ channel: "chrome", args: [] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await invent(page, 20);
+  await instrument(page);
+  const land = { started: 0, cancelled: 0, loaded: 0, bytes: 0 };
+  const isLand = (url: string) => /\/land\/.*\.bin/.test(url);
+  page.on("request", (request) => {
+    if (isLand(request.url())) land.started++;
+  });
+  page.on("requestfailed", (request) => {
+    if (isLand(request.url())) land.cancelled++;
+  });
+  page.on("requestfinished", async (request) => {
+    if (!isLand(request.url())) return;
+    land.loaded++;
+    land.bytes += (await request.sizes()).responseBodySize;
+  });
+  await page.goto(baseURL ?? "");
+  await expect(page.locator("canvas")).toBeVisible();
+  await page.waitForTimeout(2_000);
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.enable");
+  await network.send("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: LATENCY_MS,
+    downloadThroughput: BYTES_PER_SECOND,
+    uploadThroughput: BYTES_PER_SECOND,
+  });
+
+  await reset(page);
+  await explore(page);
+  const { gpu, blocks } = await read(page);
+  const waits = (name: string) =>
+    page.evaluate((of) => performance.getEntriesByName(of).map((entry) => entry.duration), name);
+  const landWaits = await waits("wait for land");
+  const ready = landWaits.filter((ms) => ms === 0).length;
+  console.table({
+    "land tiles that came into view": landWaits.length,
+    "already there": `${ready}, ${Math.round((100 * ready) / landWaits.length)}%`,
+    "wait for the others, median ms": Math.round(median(landWaits.filter((ms) => ms > 0))),
+    "tiles loaded, cancelled": `${land.loaded}, ${land.cancelled}`,
+    "tiles loaded but never seen": land.loaded - landWaits.length,
+    "land downloaded, KB": Math.round(land.bytes / 1_024),
+    "wait for callsigns, ms": (await waits("wait for callsigns")).map(Math.round).join(", "),
+    "GPU time per frame, 95% ms": percentile(gpu, 0.95).toFixed(1),
+    "longest block, ms": longest(blocks),
+  });
+  await browser.close();
+  expect.soft(percentile(gpu, 0.95)).toBeLessThanOrEqual(TARGETS.frameMs);
+  expect.soft(longest(blocks)).toBeLessThanOrEqual(TARGETS.blockMs);
 });
