@@ -105,8 +105,9 @@ export function createPoller(options: {
     try {
       const positions = await provider.fetchPositions(abort.signal);
       if (positions.creditsLeft !== null) {
-        // More than we expected means the refill has just happened, so the next one is a day from now.
-        if (positions.creditsLeft > creditsLeft) refillAt = startedAt + DAY;
+        // A jump means the refill has just happened, so the next one is a day from now. A small difference
+        // only means that a failed poll wasn't charged.
+        if (positions.creditsLeft - creditsLeft > allowance.reservedCredits) refillAt = startedAt + DAY;
         creditsLeft = positions.creditsLeft;
       }
       failures = 0;
@@ -115,7 +116,7 @@ export function createPoller(options: {
     } catch (error) {
       if (error instanceof RateLimitedError) {
         creditsLeft = 0;
-        refusedUntil = Date.now() + error.retryAfterSeconds * 1_000;
+        refusedUntil = Date.now() + Math.max(FIRST_RETRY, error.retryAfterSeconds * 1_000);
         refillAt = refusedUntil;
       } else {
         const wait = Math.min(LONGEST_RETRY, FIRST_RETRY * 2 ** failures);

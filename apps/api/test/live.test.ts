@@ -90,6 +90,22 @@ describe("GET /v1/live", () => {
   });
 });
 
+test("a picture that can't be read is skipped, and the next one still arrives", async () => {
+  const provider = createSimulated({ count: 50 });
+  const good = provider.fetchPositions;
+  let polls = 0;
+  provider.fetchPositions = async (signal) => {
+    const positions = await good(signal);
+    return polls++ === 0 ? { ...positions, aircraft: [null as never] } : positions;
+  };
+  const warnings: string[] = [];
+  const server = await createTestApi({ provider, warn: (_problem, message) => warnings.push(message) });
+  await server.inject("/v1/live");
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect((await server.inject("/v1/live")).statusCode).toBe(200);
+  expect(warnings).toEqual(["The positions could not be published"]);
+});
+
 describe("GET /v1/snapshots/:version/world", () => {
   async function serverWithPicture() {
     const server = await createTestApi();

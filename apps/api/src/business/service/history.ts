@@ -47,7 +47,9 @@ export function createHistoryService(deps: {
         return;
       }
       // Before anything that waits, so viewers never wait for the database.
-      const version = airspace.publish(outcome.positions);
+      const version = await attempt("The positions could not be published", async () =>
+        airspace.publish(outcome.positions),
+      );
       const aircraft = outcome.positions.aircraft.length;
       await attempt("The poll could not be saved", () =>
         store.savePoll(source, { ...poll, aircraft, error: null }),

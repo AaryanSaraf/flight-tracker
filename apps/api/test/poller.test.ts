@@ -166,6 +166,30 @@ describe("when the provider fails", () => {
     expect(openSky.state.polls[1]).toBe(MIDNIGHT + 24 * HOUR);
   });
 
+  test("doesn't hammer a provider that refuses without a waiting time", async () => {
+    const openSky = fakeOpenSky();
+    let asked = 0;
+    openSky.provider.fetchPositions = () => {
+      asked++;
+      return Promise.reject(new RateLimitedError(0));
+    };
+    await start(openSky).watch(MINUTE);
+    expect(asked).toBeLessThanOrEqual(7);
+  });
+
+  test("a failed poll that wasn't charged doesn't look like a refill", async () => {
+    vi.setSystemTime(MIDNIGHT + 12 * HOUR);
+    const openSky = fakeOpenSky({ spent: 2_000 });
+    const answer = openSky.provider.fetchPositions;
+    openSky.provider.fetchPositions = () => Promise.reject(new Error("never reached OpenSky"));
+    const { poller, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
+    await watch(MINUTE);
+    openSky.provider.fetchPositions = answer;
+    await watch(5 * MINUTE);
+    // 1,600 credits over 12 hours is one poll every 108 s. Spread over a whole day it would be 216 s.
+    expect((poller.nextPollAt() ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(115_000);
+  });
+
   test("gives up on a provider that never answers", async () => {
     const openSky = fakeOpenSky();
     openSky.provider.fetchPositions = (signal) =>
