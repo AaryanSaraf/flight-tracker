@@ -12,12 +12,15 @@ export type SpinConditions = {
   /** From the Earth's centre, in any unit. */
   distance: number;
   openingDistance: number;
+  /** Something is selected or searched for, and must not be turned out of sight. */
+  busy: boolean;
 };
 
-/** Radians a second. Zero unless the visitor has left the globe alone at its opening zoom or further out. */
-export function spinRate({ speed, idleSeconds, distance, openingDistance }: SpinConditions): number {
+/** Radians a second. Zero unless the visitor has left the globe alone at its opening zoom or further out,
+ * with nothing selected. */
+export function spinRate({ speed, idleSeconds, distance, openingDistance, busy }: SpinConditions): number {
   // Zooming in and back out lands a hair off the opening distance.
   const zoomedIn = distance < openingDistance * 0.99;
-  if (idleSeconds < IDLE_SECONDS || zoomedIn) return 0;
+  if (busy || idleSeconds < IDLE_SECONDS || zoomedIn) return 0;
   return (2 * Math.PI) / (SPIN_MINUTES[speed] * 60);
 }

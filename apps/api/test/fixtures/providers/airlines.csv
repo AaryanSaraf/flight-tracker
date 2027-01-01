@@ -1,0 +1,7 @@
+﻿Code,Name,ICAO,IATA,PositioningFlightPattern,CharterFlightPattern
+1B,Abacus International,,1B,,
+AFR,Air France,AFR,AF,,
+BAW,British Airways,BAW,BA,9\d\d\d,^(45|85|86)\d\d$
+KLM,KLM,KLM,KL,,
+UAE,Emirates,UAE,EK,,
+ACR,"Aerocenter, Escuela de Formación de Pilotos Privados de Avión",ACR,,,

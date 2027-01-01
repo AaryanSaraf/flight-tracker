@@ -1,11 +1,13 @@
 import { encodeCallsigns, encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type PlaywrightWorkerArgs, test } from "@playwright/test";
 
 const AIRCRAFT = 10_000;
 /** About a good mobile connection. */
 const LATENCY_MS = 100;
 const BYTES_PER_SECOND = 10_000_000 / 8;
 const TARGETS = { frameMs: 16.7, blockMs: 50, downloadKB: 600 };
+/** The middle of the globe, which has the panel to its left. */
+const MIDDLE = { x: 928, y: 480 };
 
 /** The same invented aircraft every time, spread over the whole Earth. */
 function traffic(): SnapshotAircraft[] {
@@ -23,9 +25,37 @@ function traffic(): SnapshotAircraft[] {
   }));
 }
 
+/** As many airlines and airports as 8,177 real aircraft had, and a known route for three in four of them. */
+function flights() {
+  const code = (i: number, letters: number) =>
+    Array.from({ length: letters }, (_, at) =>
+      String.fromCharCode(65 + (Math.floor(i / 26 ** at) % 26)),
+    ).join("");
+  const airports = Array.from({ length: 985 }, (_, i) => ({
+    iata: code(i, 3),
+    icao: `X${code(i, 3)}`,
+    name: `Airport number ${i}`,
+    city: `City ${i}`,
+    latitude: ((i * 37) % 130) - 60,
+    longitude: ((i * 71) % 360) - 180,
+  }));
+  const airlines = Array.from({ length: 538 }, (_, i) => ({
+    icao: code(i, 3),
+    iata: code(i, 2),
+    name: `Airline number ${i}`,
+  }));
+  const end = (step: number) =>
+    Array.from({ length: AIRCRAFT }, (_, i) => (i % 4 === 0 ? -1 : (i * step) % airports.length));
+  return {
+    callsigns: Array.from({ length: AIRCRAFT }, (_, i) => `${code(i % airlines.length, 3)}${i}`),
+    table: { airlines, airports, from: end(7), to: end(11) },
+  };
+}
+
 /** Answers like the API, with a new version every `updateSeconds` until told to stop. */
 async function invent(page: Page, updateSeconds: number) {
   const aircraft = traffic();
+  const { callsigns, table } = flights();
   let stopped = false;
   let served = 0;
   const version = () => {
@@ -55,7 +85,21 @@ async function invent(page: Page, updateSeconds: number) {
     await new Promise((resolve) => setTimeout(resolve, LATENCY_MS));
     await route.fulfill({
       contentType: "application/octet-stream",
-      body: Buffer.from(encodeCallsigns(aircraft.map((_, i) => `TEST${i}`))),
+      body: Buffer.from(encodeCallsigns(callsigns)),
+    });
+  });
+  await page.route("**/api/v1/snapshots/*/flights", (route) => route.fulfill({ json: table }));
+  await page.route("**/api/v1/aircraft/*", (route) => {
+    const i = Number.parseInt(route.request().url().slice(-6), 16) - 0x100000;
+    const airport = (at = -1) => table.airports[at] ?? [];
+    return route.fulfill({
+      json: {
+        registration: "N12345",
+        type: "BOEING 777-300ER",
+        path: Array.from({ length: 300 }, (_, i) => [i / 10, i / 5]),
+        // With a leg before and after this one, which is the most there is to draw.
+        stops: [airport(1), airport(table.from[i]), airport(table.to[i]), airport(2)].flat(),
+      },
     });
   });
   return {
@@ -163,10 +207,10 @@ const longest = (values: number[]) => Math.round(Math.max(0, ...values));
 
 async function drag(page: Page, seconds: number) {
   const until = Date.now() + seconds * 1_000;
-  await page.mouse.move(720, 480);
+  await page.mouse.move(MIDDLE.x, MIDDLE.y);
   await page.mouse.down();
   for (let step = 0; Date.now() < until; step++) {
-    await page.mouse.move(720 + 250 * Math.sin(step / 25), 480 + 60 * Math.sin(step / 40));
+    await page.mouse.move(MIDDLE.x + 250 * Math.sin(step / 25), MIDDLE.y + 60 * Math.sin(step / 40));
   }
   await page.mouse.up();
 }
@@ -261,6 +305,48 @@ test("drawing 10,000 aircraft", async ({ page }) => {
   expect.soft(longest(dragging.blocks)).toBeLessThanOrEqual(TARGETS.blockMs);
 });
 
+/**
+ * At the screen's own pace, without the settings in the configuration: drawing as fast as possible fills the
+ * GPU's queue, and then every question to it takes up to seconds.
+ */
+async function openNormally(playwright: PlaywrightWorkerArgs["playwright"]) {
+  const browser = await playwright.chromium.launch({ channel: "chrome", args: [] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await invent(page, 20);
+  await instrument(page);
+  return { browser, page };
+}
+
+test("searching and choosing", async ({ playwright, baseURL }) => {
+  const { browser, page } = await openNormally(playwright);
+  await page.goto(baseURL ?? "");
+  await expect(page.getByRole("listitem").first()).toBeVisible();
+  await page.waitForTimeout(1_500);
+
+  const box = page.getByRole("combobox", { name: "Search" });
+  const blocks: Record<string, number> = {};
+  const during = async (name: string, act: () => Promise<void>) => {
+    await reset(page);
+    await act();
+    await page.waitForTimeout(1_500);
+    blocks[`${name}, longest block, ms`] = longest((await read(page)).blocks);
+  };
+  await during("typing", () => box.pressSequentially("airline number 12", { delay: 60 }));
+  await during("choosing an airline", () => box.press("Enter"));
+  // Clicked from inside the page: working out where to click from outside blocks the page for 50 ms by itself.
+  const row = page.getByRole("listitem").filter({ hasText: " to " }).first().getByRole("button");
+  await during("choosing a flight", () => row.evaluate((button: HTMLElement) => button.click()));
+  await expect(page.getByText("Continues to")).toBeVisible();
+  await reset(page);
+  await drag(page, 6);
+  const { gpu, blocks: dragging } = await read(page);
+  blocks["dragging with a route, longest block, ms"] = longest(dragging);
+  console.table({ ...blocks, "GPU time per frame, 95% ms": percentile(gpu, 0.95).toFixed(1) });
+  await browser.close();
+  expect.soft(percentile(gpu, 0.95)).toBeLessThanOrEqual(TARGETS.frameMs);
+  expect.soft(longest(Object.values(blocks))).toBeLessThanOrEqual(TARGETS.blockMs);
+});
+
 /** Somebody who zooms in on Africa, flicks the map around, looks along a coast, and then goes somewhere else. */
 async function explore(page: Page) {
   const pause = (ms: number) => page.waitForTimeout(ms);
@@ -272,16 +358,16 @@ async function explore(page: Page) {
   };
   const pull = async (x: number, y: number, ms: number) => {
     const steps = Math.round(ms / 16);
-    await page.mouse.move(720 - x / 2, 480 - y / 2);
+    await page.mouse.move(MIDDLE.x - x / 2, MIDDLE.y - y / 2);
     await page.mouse.down();
     for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(720 - x / 2 + (x * i) / steps, 480 - y / 2 + (y * i) / steps);
+      await page.mouse.move(MIDDLE.x - x / 2 + (x * i) / steps, MIDDLE.y - y / 2 + (y * i) / steps);
       await pause(16);
     }
     await page.mouse.up();
   };
 
-  await page.mouse.move(720, 480);
+  await page.mouse.move(MIDDLE.x, MIDDLE.y);
   await zoom(30);
   await pause(1_000);
   for (const [x, y] of [
@@ -306,12 +392,7 @@ async function explore(page: Page) {
 }
 
 test("looking closer", async ({ playwright, baseURL }) => {
-  // At the screen's own pace, without the settings in the configuration: drawing as fast as possible fills the
-  // GPU's queue, and then every question to it takes up to seconds.
-  const browser = await playwright.chromium.launch({ channel: "chrome", args: [] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-  await invent(page, 20);
-  await instrument(page);
+  const { browser, page } = await openNormally(playwright);
   const land = { started: 0, cancelled: 0, loaded: 0, bytes: 0 };
   const isLand = (url: string) => /\/land\/.*\.bin/.test(url);
   page.on("request", (request) => {

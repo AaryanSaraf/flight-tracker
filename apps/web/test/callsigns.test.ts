@@ -45,11 +45,19 @@ test.each<[string, Partial<SnapshotAircraft>, number, Partial<SnapshotAircraft>?
   expect((other ?? 0) / expected).toBeCloseTo(1, 2);
 });
 
-test("aircraft in the air come first, and those without a name take no room", () => {
+test("those without a name take no room", () => {
   const still = { groundSpeedKnots: 0 };
-  const snapshot = snapshotOf(NOW, { ...still, onGround: true }, still, still);
-  const room = finish(labelRoom(snapshot, encodeCallsigns(["PARKED", "", "FLYING"]), NOW, SCALES));
-  expect([...room]).toEqual([0, 0, 1]);
+  const snapshot = snapshotOf(NOW, still, still);
+  const room = finish(labelRoom(snapshot, encodeCallsigns(["", "NAMED"]), NOW, SCALES));
+  expect([...room]).toEqual([0, 1]);
+});
+
+test("those that are faded take no room from the others", () => {
+  const still = { groundSpeedKnots: 0 };
+  const snapshot = snapshotOf(NOW, still, still);
+  const counts = (index: number) => index === 1;
+  const room = finish(labelRoom(snapshot, encodeCallsigns(["FADED", "BRIGHT"]), NOW, { ...SCALES, counts }));
+  expect([...room]).toEqual([0, 1]);
 });
 
 test("where traffic is thick, no two of the labels shown touch", () => {

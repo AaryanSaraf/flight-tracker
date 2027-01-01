@@ -1,6 +1,14 @@
 import { brotliCompressSync, constants } from "node:zlib";
-import { encodeCallsigns, encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
-import type { Positions } from "../../../data/position-provider.ts";
+import {
+  aircraftAt,
+  encodeCallsigns,
+  encodeSnapshot,
+  read3,
+  readSnapshot,
+  type Snapshot,
+} from "@flight-tracker/contracts";
+import type { Positions, ReportedAircraft } from "../../../data/position-provider.ts";
+import { createPaths, type Path } from "./paths.ts";
 
 /**
  * Some aircraft are reported with a position that is hours old. Past this age, working out where one is now
@@ -15,13 +23,14 @@ const VERSIONS_KEPT = 5;
 /** Encoded once, for every viewer. */
 export type SharedFile = { plain: Buffer<ArrayBuffer>; brotli: Buffer<ArrayBuffer> };
 
-/** The world at one moment. Never changes once it exists, so anyone may cache it for ever. */
+/** Everything in the air at one moment. Never changes once it exists, so anyone may cache it for ever. */
 export type Version = {
   /** The observation time in Unix seconds. Unlike a counter, it can't be used twice after a restart. */
   version: number;
   observedAt: number;
+  world: Snapshot;
   worldFile: SharedFile;
-  /** In the same order as the aircraft in `worldFile`. */
+  /** In the same order as the aircraft in `world`. */
   callsigns: readonly string[];
   callsignFile: SharedFile;
 };
@@ -33,25 +42,40 @@ export type Airspace = {
   restore(saved: { world: Uint8Array; callsigns: readonly string[] }): void;
   current(): Version | null;
   find(version: number): Version | null;
+  /** From the newest version, so null if it isn't in the air. */
+  aircraft(icao24: string): ReportedAircraft | null;
+  /** Where we have seen an aircraft on its current flight, oldest first. Null if we haven't seen it lately. */
+  path(icao24: string): Path | null;
 };
 
-const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
-  plain: Buffer.from(bytes.buffer),
+export const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
+  plain: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
   // Higher levels make it no smaller until the last, which takes 250 times as long. See docs/PERF.md.
   brotli: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
 });
 
 export function createAirspace(): Airspace {
   let versions: Version[] = [];
+  const paths = createPaths();
 
-  function add(observedAt: number, world: Uint8Array<ArrayBuffer>, callsigns: readonly string[]): Version {
+  function add(observedAt: number, aircraft: readonly ReportedAircraft[]): Version {
     const secondsAhead = observedAt - Date.now() / 1_000;
     if (secondsAhead > CLOCK_TOLERANCE_SECONDS) {
       throw new Error(`This picture is from ${Math.round(secondsAhead)} seconds in the future`);
     }
+    const useful = aircraft.filter((one) => one.positionAgeSeconds <= OLDEST_POSITION_SECONDS);
+    // Before those on the ground are left out, because that is where a path ends.
+    paths.add(observedAt, useful);
+    const flying = useful
+      .filter((one) => !one.onGround)
+      // A steady order, so the same aircraft stay neighbours from one version to the next.
+      .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1));
+    const world = encodeSnapshot(observedAt, flying);
+    const callsigns = flying.map((one) => one.callsign);
     const added: Version = {
       version: observedAt,
       observedAt,
+      world: readSnapshot(world.buffer),
       worldFile: share(world),
       callsigns,
       callsignFile: share(encodeCallsigns(callsigns)),
@@ -64,24 +88,30 @@ export function createAirspace(): Airspace {
     publish({ observedAt, aircraft }) {
       const newest = versions[0];
       if (newest && observedAt <= newest.observedAt) return null;
-      const shown = aircraft
-        .filter((one) => one.positionAgeSeconds <= OLDEST_POSITION_SECONDS)
-        // A steady order, so the same aircraft stay neighbours from one version to the next.
-        .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1));
-      return add(
-        observedAt,
-        encodeSnapshot(observedAt, shown),
-        shown.map((one) => one.callsign),
-      );
+      return add(observedAt, aircraft);
     },
     restore({ world, callsigns }) {
-      const copy = Uint8Array.from(world);
-      const { observedAt, count } = readSnapshot(copy.buffer);
-      if (count !== callsigns.length)
-        throw new Error(`${count} aircraft can't have ${callsigns.length} callsigns`);
-      add(observedAt, copy, callsigns);
+      const saved = readSnapshot(Uint8Array.from(world).buffer);
+      if (saved.count !== callsigns.length)
+        throw new Error(`${saved.count} aircraft can't have ${callsigns.length} callsigns`);
+      add(
+        saved.observedAt,
+        callsigns.map((callsign, i) => ({ ...aircraftAt(saved, i), callsign })),
+      );
     },
     current: () => versions[0] ?? null,
     find: (version) => versions.find((one) => one.version === version) ?? null,
+    aircraft(icao24) {
+      const [newest] = versions;
+      if (!newest) return null;
+      const { world, callsigns } = newest;
+      const address = Number.parseInt(icao24, 16);
+      for (let i = 0; i < world.count; i++) {
+        if (read3(world.columns.address, i) === address)
+          return { ...aircraftAt(world, i), callsign: callsigns[i] ?? "" };
+      }
+      return null;
+    },
+    path: paths.find,
   };
 }

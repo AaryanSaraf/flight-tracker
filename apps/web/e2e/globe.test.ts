@@ -1,105 +1,5 @@
-import { encodeCallsigns, encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
-import { expect, type Page, test } from "@playwright/test";
-
-/**
- * Finds the aircraft-coloured pixels: how many, and where their middle is from the middle of the canvas.
- * Also counts the dark pixels, which are the Earth, those of the land dots, and the white ones of letters
- * just to the right of the middle.
- */
-async function findAircraft(page: Page) {
-  // Linux smooths text with coloured edges, some of them orange, so the control over the globe is covered.
-  const control = page.getByText("Spin", { exact: true }).locator("..");
-  const shot = await page.locator("canvas").screenshot({ mask: [control], maskColor: "white" });
-  const png = shot.toString("base64");
-  return page.evaluate(async (data) => {
-    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
-    context?.drawImage(image, 0, 0);
-    const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
-    let [weight, x, y, count, earth, land, letters] = [0, 0, 0, 0, 0, 0, 0];
-    for (let i = 0; i < pixels.length; i += 4) {
-      const [red, green, blue] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
-      if (red < 100) earth++;
-      if (red > 110 && red < 200 && green > red) land++;
-      const right = ((i / 4) % image.width) - image.width / 2;
-      const down = Math.abs(Math.floor(i / 4 / image.width) - image.height / 2);
-      if (Math.min(red, green, blue) > 200 && right > 0 && right < 100 && down < 12) letters++;
-      // Aircraft are the only orange thing. Their edges are mixed with the ocean, so they count for less.
-      const orange = red - blue;
-      if (orange < 20) continue;
-      count++;
-      weight += orange;
-      x += orange * ((i / 4) % image.width);
-      y += orange * Math.floor(i / 4 / image.width);
-    }
-    return {
-      count,
-      earth,
-      land,
-      letters,
-      right: x / weight - (image.width - 1) / 2,
-      down: y / weight - (image.height - 1) / 2,
-    };
-  }, png);
-}
-
-/** Answers instead of the API, with a picture taken `age` seconds ago that never changes. */
-async function serve(page: Page, age: number, aircraft: Partial<SnapshotAircraft>) {
-  const observedAt = Math.floor(Date.now() / 1_000) - age;
-  const one = {
-    icao24: "abc123",
-    latitude: 0,
-    longitude: 0,
-    altitudeFeet: 35_000,
-    headingDegrees: 0,
-    groundSpeedKnots: 0,
-    climbFeetPerMinute: 0,
-    positionAgeSeconds: 0,
-    onGround: false,
-    ...aircraft,
-  };
-  await page.route("**/api/v1/live", (route) =>
-    route.fulfill({
-      headers: { date: new Date().toUTCString() },
-      json: { version: observedAt, observedAt, nextUpdateAt: observedAt + 3_600, source: "simulated" },
-    }),
-  );
-  await page.route("**/api/v1/snapshots/*/callsigns", (route) =>
-    route.fulfill({
-      contentType: "application/octet-stream",
-      body: Buffer.from(encodeCallsigns(["TEST123"])),
-    }),
-  );
-  await page.route("**/api/v1/snapshots/*/world", (route) =>
-    route.fulfill({
-      contentType: "application/octet-stream",
-      body: Buffer.from(encodeSnapshot(observedAt, [one])),
-    }),
-  );
-}
-
-/** Holds back every answer to these requests until it is called. */
-async function hold(page: Page, url: string | RegExp) {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(url, async (route) => {
-    await released;
-    // The page may have cancelled it in the meantime.
-    await route.fallback().catch(() => {});
-  });
-  return release;
-}
-
-/** All the way, in one go. Key by key it takes a slow machine so long that the page sees many short zooms. */
-async function zoomIn(page: Page) {
-  const globe = page.getByRole("application", { name: /globe/i });
-  await globe.evaluate((element) => {
-    for (let i = 0; i < 80; i++)
-      element.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true }));
-  });
-}
+import { expect, test } from "@playwright/test";
+import { findAircraft, hold, serve, zoomIn } from "./support.ts";
 
 test.describe("with one aircraft, and the globe still", () => {
   test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -115,7 +15,7 @@ test.describe("with one aircraft, and the globe still", () => {
     ["north", 0, { right: 0, down: -1 }],
   ] as const) {
     test(`the GPU moves an aircraft flying ${name} as far as it has flown`, async ({ page }) => {
-      await serve(page, 240, { latitude, headingDegrees: heading, groundSpeedKnots: 1_000 });
+      await serve(page, 240, { aircraft: [{ latitude, headingDegrees: heading, groundSpeedKnots: 1_000 }] });
       await page.goto("/");
       await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
       const { right, down } = await findAircraft(page);
@@ -128,7 +28,7 @@ test.describe("with one aircraft, and the globe still", () => {
   }
 
   test("an aircraft behind the Earth is not drawn", async ({ page }) => {
-    await serve(page, 0, { latitude: -latitude, longitude: 180 });
+    await serve(page, 0, { aircraft: [{ latitude: -latitude, longitude: 180 }] });
     await page.goto("/");
     await expect(page.getByText("1 simulated aircraft")).toBeVisible();
     await expect.poll(async () => (await findAircraft(page)).earth).toBeGreaterThan(100_000);
@@ -137,7 +37,7 @@ test.describe("with one aircraft, and the globe still", () => {
   });
 
   test("the keyboard turns and zooms the globe", async ({ page }) => {
-    await serve(page, 0, { latitude: 30 });
+    await serve(page, 0, { aircraft: [{ latitude: 30 }] });
     await page.goto("/");
     await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
     const globe = page.getByRole("application", { name: /globe/i });
@@ -155,19 +55,24 @@ test.describe("looking closer", () => {
   test.use({ contextOptions: { reducedMotion: "reduce" } });
   const middle = (Math.atan2(140, 225) * 180) / Math.PI;
 
-  test("callsigns appear beside the aircraft, and aren't downloaded before", async ({ page }) => {
-    await serve(page, 0, { latitude: middle });
+  test("callsigns appear beside the aircraft, and never delay the aircraft themselves", async ({ page }) => {
+    await serve(page, 0, { aircraft: [{ latitude: middle }] });
     const asked: string[] = [];
     page.on("request", (request) => {
       if (request.url().endsWith("/callsigns")) asked.push(request.url());
     });
+    const showAircraft = await hold(page, "**/world");
     const release = await hold(page, "**/callsigns");
     await page.goto("/");
-    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+    await expect.poll(async () => (await findAircraft(page)).earth).toBeGreaterThan(100_000);
     expect(asked).toEqual([]);
+    showAircraft();
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
 
     await zoomIn(page);
-    await expect.poll(() => asked.length).toBe(1);
+    // The list and the labels ask for the same file, so outside this test the second is in the browser's cache.
+    await expect.poll(() => asked.length).toBe(2);
+    expect(new Set(asked).size).toBe(1);
     await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(100);
     expect((await findAircraft(page)).letters).toBe(0);
     release();
@@ -175,7 +80,7 @@ test.describe("looking closer", () => {
   });
 
   test("finer land appears where you look, and a fast spin cancels what it has passed", async ({ page }) => {
-    await serve(page, 0, { latitude: -middle, longitude: 180 });
+    await serve(page, 0, { aircraft: [{ latitude: -middle, longitude: 180 }] });
     const land = { asked: 0, cancelled: 0 };
     page.on("request", (request) => {
       if (request.url().includes("/land/")) land.asked++;
@@ -210,7 +115,7 @@ test.describe("looking closer", () => {
 
 test("the globe turns by itself, stops when touched, and turns again when asked to", async ({ page }) => {
   // One aircraft over the equator shows which way the globe is facing.
-  await serve(page, 0, { latitude: 30, longitude: -40 });
+  await serve(page, 0, { aircraft: [{ latitude: 30, longitude: -40 }] });
   await page.goto("/");
   const aircraftAt = async () => (await findAircraft(page)).right;
   const movedIn = async (ms: number) => {
@@ -237,11 +142,30 @@ test("the globe turns by itself, stops when touched, and turns again when asked 
   expect(Math.abs(await movedIn(1_000))).toBeLessThan(0.5);
 });
 
+test("the globe stands still while someone searches, and doesn't leave as soon as they stop", async ({
+  page,
+}) => {
+  await serve(page, 0, { aircraft: [{ latitude: 30, longitude: -40 }] });
+  await page.goto("/");
+  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+  const movedIn = async (ms: number) => {
+    const before = (await findAircraft(page)).right;
+    await page.waitForTimeout(ms);
+    return Math.abs((await findAircraft(page)).right - before);
+  };
+  await page.getByRole("combobox", { name: "Search" }).fill("TEST");
+  await page.waitForTimeout(300);
+  expect(await movedIn(1_000)).toBeLessThan(0.5);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  expect(await movedIn(2_000)).toBeLessThan(0.5);
+});
+
 test("without WebGL, the rest of the page still works", async ({ page }) => {
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null;
   });
-  await serve(page, 0, {});
+  await serve(page, 0, { aircraft: [{}] });
   await page.goto("/");
   await expect(page.getByText("The globe couldn’t load.")).toBeVisible();
   await expect(page.getByText("1 simulated aircraft")).toBeVisible();

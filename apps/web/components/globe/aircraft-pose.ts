@@ -5,6 +5,9 @@ import { EARTH_RADIUS } from "./earth";
 /** High enough that no wing touches the land dots. Real cruising height would be 0.17 above the ocean. */
 export const FLYING_RADIUS = EARTH_RADIUS * 1.004;
 
+/** How much is left of aircraft that don't match the search. */
+const FADED = 0.13;
+
 export const float = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 
 /** Set once per frame, and shared by everything that moves with the aircraft. */
@@ -30,7 +33,8 @@ export const aircraftPose = /* glsl */ `
   attribute float heading;
   attribute float groundSpeed;
   attribute float positionAge;
-  attribute float flags;
+  /** 0 for those that don't match the search, or else 1. */
+  attribute float bright;
   attribute vec4 correction;
 
   float whole(vec3 bytes) {
@@ -67,7 +71,6 @@ export const aircraftPose = /* glsl */ `
     float opacity = smoothstep(horizon, horizon + 0.08, dot(place, cameraPosition) / distance);
     // Old news fades, until it is as faint as it gets when the prediction stops.
     opacity *= mix(1.0, 0.3, smoothstep(240.0, ${float(MAX_PREDICTED_SECONDS)}, ageNow()));
-    bool onGround = mod(flags, 2.0) > 0.5;
-    return opacity * (onGround ? 0.45 : 1.0);
+    return opacity * (bright > 0.5 ? 1.0 : ${float(FADED)});
   }
 `;

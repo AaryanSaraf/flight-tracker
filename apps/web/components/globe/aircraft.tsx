@@ -3,29 +3,42 @@
 import { readCallsigns, type Snapshot } from "@flight-tracker/contracts";
 import airport from "@mapbox/maki/icons/airport.svg" with { type: "text" };
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type BufferGeometry,
+  Color,
+  DoubleSide,
   Group,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
+  MeshBasicMaterial,
   type PerspectiveCamera,
   ShapeGeometry,
+  Vector3,
 } from "three";
 import { SVGLoader } from "three/addons/loaders/SVGLoader.js";
 import type { Callsigns } from "@/lib/callsigns";
 import { createDetailLoader } from "@/lib/detail-loader";
+import { type FlightBook, indexOfAddress } from "@/lib/flight-book";
 import type { LiveFeed } from "@/lib/live-feed";
-import { correctionsFor, type Shown } from "@/lib/motion";
+import { correct, correctionsFor, type Pose, predict, type Shown } from "@/lib/motion";
+import { aircraftNear } from "@/lib/pick";
+import { brightness, type Filter } from "@/lib/search";
 import { kilometresPerPixel } from "@/lib/view";
 import { createAircraftMaterial } from "./aircraft-material";
-import { createPoseUniforms } from "./aircraft-pose";
+import { createPoseUniforms, FLYING_RADIUS } from "./aircraft-pose";
 import { EARTH_RADIUS } from "./earth";
 import { useForecast } from "./forecast";
 import { createLabels, LABELS_BELOW } from "./labels";
+import { createRoute, type Route } from "./route";
 
 const GLIDE_SECONDS = 1.2;
+const SELECTED = { color: "#ffe3b8", size: 1.8 };
+/** How far from an aircraft a click or a finger still means it, in CSS pixels. */
+const REACH = { mouse: 12, touch: 24 };
+/** Moving further than this while holding is a drag. */
+const DRAG_PIXELS = 5;
 
 /** The aeroplane from Maki, Mapbox's icons for maps (public domain): 1 unit long, its nose towards +y. */
 function planeShape(): BufferGeometry {
@@ -55,9 +68,26 @@ function createLayer() {
   const mesh = new Mesh<BufferGeometry>(new InstancedBufferGeometry(), material);
   // It is always around the whole Earth, so there is nothing to work out.
   mesh.frustumCulled = false;
-  const group = new Group().add(mesh, labels.mesh);
+  // The selected one again, larger and on top of the others.
+  const highlight = new Mesh(
+    shape,
+    new MeshBasicMaterial({
+      color: new Color(SELECTED.color),
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    }),
+  );
+  highlight.matrixAutoUpdate = false;
+  highlight.renderOrder = 3;
+  highlight.visible = false;
+  const route = createRoute();
+  const group = new Group().add(mesh, labels.mesh, route.group, highlight);
+  let selected: number | null = null;
   let shown: Shown | undefined;
   let arrivedAt = 0;
+  const selectedPose: Pose = [0, 0, 0, 0, 0, 0];
+  const [up, ahead, right, scaling] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
 
   const glideAt = (now: number) => {
     const done = Math.min(1, Math.max(0, (now - arrivedAt) / GLIDE_SECONDS));
@@ -68,7 +98,7 @@ function createLayer() {
     group,
 
     /** `now` is in Unix seconds, here and below. */
-    show(snapshot: Snapshot, now: number) {
+    show(snapshot: Snapshot, bright: Uint8Array, now: number) {
       const corrections = correctionsFor(shown && { ...shown, glide: glideAt(now) }, snapshot, now);
       const { columns } = snapshot;
       const geometry = new InstancedBufferGeometry();
@@ -81,7 +111,7 @@ function createLayer() {
         ["heading", columns.heading, 1],
         ["groundSpeed", columns.groundSpeed, 1],
         ["positionAge", columns.positionAge, 1],
-        ["flags", columns.flags, 1],
+        ["bright", bright, 1],
         ["correction", corrections, 4],
       ] as const) {
         geometry.setAttribute(name, new InstancedBufferAttribute(column, size));
@@ -96,6 +126,34 @@ function createLayer() {
 
     name: labels.rename,
 
+    /** Which aircraft stand out, in the order of the snapshot shown last. */
+    light(bright: Uint8Array) {
+      const attribute = mesh.geometry.getAttribute("bright") as InstancedBufferAttribute | undefined;
+      if (attribute?.count !== bright.length) return;
+      attribute.set(bright);
+      attribute.needsUpdate = true;
+      labels.refit();
+    },
+
+    select(address: number | null, way: Route | null) {
+      selected = address;
+      route.show(way);
+    },
+
+    /** The address of the aircraft at a place on the canvas, but none of the faded ones. */
+    at(
+      camera: PerspectiveCamera,
+      view: { width: number; height: number },
+      place: readonly [x: number, y: number],
+      reach: number,
+      now: number,
+    ) {
+      if (!shown) return null;
+      const bright = mesh.geometry.getAttribute("bright").array;
+      const seen = { camera, ...view, radius: EARTH_RADIUS };
+      return aircraftNear(shown.snapshot, now, seen, place, reach, (i) => bright[i] === 1);
+    },
+
     /** Returns true while the next frame will be different: aircraft are gliding, or labels are on their way. */
     update(camera: PerspectiveCamera, view: { width: number; height: number; dpr: number }, now: number) {
       if (!shown) return false;
@@ -106,6 +164,30 @@ function createLayer() {
       uniforms.size.value = iconPixels(height) * unitsPerPixel;
       const scale = kilometresPerPixel(camera, view.height, EARTH_RADIUS);
       const moreLabels = labels.update(scale, iconPixels(height), view, now);
+
+      const index = selected === null ? -1 : indexOfAddress(shown.snapshot.columns.address, selected);
+      highlight.visible = index >= 0;
+      if (index >= 0) {
+        correct(
+          predict(shown.snapshot, index, now, selectedPose),
+          shown.corrections,
+          index,
+          pose.glide.value,
+        );
+        up.set(selectedPose[0], selectedPose[1], selectedPose[2]);
+        ahead.set(selectedPose[3], selectedPose[4], selectedPose[5]);
+        const size = SELECTED.size * uniforms.size.value;
+        highlight.matrix
+          .makeBasis(right.crossVectors(ahead, up), ahead, up)
+          .scale(scaling.setScalar(size))
+          .setPosition(up.x * FLYING_RADIUS, up.y * FLYING_RADIUS, up.z * FLYING_RADIUS);
+      }
+      route.update(
+        index >= 0 ? [selectedPose[0], selectedPose[1], selectedPose[2]] : null,
+        camera,
+        view.height,
+        now,
+      );
       return pose.glide.value > 0 || moreLabels;
     },
 
@@ -114,6 +196,8 @@ function createLayer() {
       shape.dispose();
       material.dispose();
       labels.dispose();
+      highlight.material.dispose();
+      route.dispose();
     },
   };
 }
@@ -132,8 +216,23 @@ function createCallsignLoader(feed: LiveFeed, onLoad: (version: number, callsign
   });
 }
 
-export function Aircraft({ feed }: { feed: LiveFeed }) {
+/** What the visitor chose, and who is who. */
+export type Choice = {
+  book: FlightBook | null;
+  filter: Filter | null;
+  /** The address of an aircraft. */
+  selected: number | null;
+  /** Of the selected aircraft. */
+  route: Route | null;
+  onSelect: (address: number) => void;
+};
+
+export function Aircraft({ feed, choice }: { feed: LiveFeed; choice: Choice }) {
   const invalidate = useThree((three) => three.invalidate);
+  const three = useThree((state) => state.get);
+  // What arrives later, such as the next version, has to know the latest choice.
+  const latestChoice = useRef(choice);
+  latestChoice.current = choice;
   const forecast = useForecast();
   const [parts, setParts] = useState<{
     layer: ReturnType<typeof createLayer>;
@@ -147,7 +246,8 @@ export function Aircraft({ feed }: { feed: LiveFeed }) {
       const { latest } = feed.state();
       if (!latest || latest.live.version === version) return;
       version = latest.live.version;
-      layer.show(latest.snapshot, feed.now());
+      const { book, filter, selected } = latestChoice.current;
+      layer.show(latest.snapshot, brightness(latest.snapshot, book, filter, selected), feed.now());
       invalidate();
     };
     const loader = createCallsignLoader(feed, (named, callsigns) => {
@@ -164,6 +264,59 @@ export function Aircraft({ feed }: { feed: LiveFeed }) {
       layer.dispose();
     };
   }, [feed, invalidate]);
+
+  const { book, filter, selected, route } = choice;
+  useEffect(() => {
+    const snapshot = feed.state().latest?.snapshot;
+    if (!parts || !snapshot) return;
+    parts.layer.light(brightness(snapshot, book, filter, selected));
+    invalidate();
+  }, [parts, feed, book, filter, selected, invalidate]);
+
+  useEffect(() => {
+    parts?.layer.select(selected, route);
+    invalidate();
+  }, [parts, selected, route, invalidate]);
+
+  // Clicks and the hand over an aircraft. A drag that ends on one is no click.
+  useEffect(() => {
+    if (!parts) return;
+    // Where the controls listen too. They capture the pointer, so the canvas itself never hears it let go.
+    const canvas = (three().events.connected as HTMLElement | undefined) ?? three().gl.domElement;
+    const listening = new AbortController();
+    let pressedAt: readonly [number, number] | null = null;
+    let moved: PointerEvent | null = null;
+    const find = (event: PointerEvent) => {
+      const { camera, size } = three();
+      const reach = event.pointerType === "mouse" ? REACH.mouse : REACH.touch;
+      const place = [event.offsetX, event.offsetY] as const;
+      return parts.layer.at(camera as PerspectiveCamera, size, place, reach, feed.now());
+    };
+    const on = (name: "pointerdown" | "pointerup" | "pointermove", run: (event: PointerEvent) => void) =>
+      canvas.addEventListener(name, run, { signal: listening.signal });
+    on("pointerdown", (event) => {
+      pressedAt = event.isPrimary ? [event.offsetX, event.offsetY] : null;
+    });
+    on("pointerup", (event) => {
+      if (!pressedAt) return;
+      const drag = Math.hypot(event.offsetX - pressedAt[0], event.offsetY - pressedAt[1]);
+      pressedAt = null;
+      const found = drag <= DRAG_PIXELS && find(event);
+      if (found !== null && found !== false) latestChoice.current.onSelect(found);
+    });
+    on("pointermove", (event) => {
+      if (event.pointerType !== "mouse" || event.buttons > 0) return;
+      // Once per frame is enough, however often the mouse reports.
+      if (!moved) {
+        requestAnimationFrame(() => {
+          if (moved && !listening.signal.aborted) canvas.style.cursor = find(moved) === null ? "" : "pointer";
+          moved = null;
+        });
+      }
+      moved = event;
+    });
+    return () => listening.abort();
+  }, [parts, feed, three]);
 
   useFrame((state) => {
     if (!parts) return;

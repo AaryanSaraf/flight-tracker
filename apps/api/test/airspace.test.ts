@@ -1,4 +1,4 @@
-import { aircraftAt, readSnapshot } from "@flight-tracker/contracts";
+import { aircraftAt, encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
 import { expect, test } from "vitest";
 import { createAirspace } from "../src/business/modules/airspace/index.ts";
 import type { Positions, ReportedAircraft } from "../src/data/position-provider.ts";
@@ -45,6 +45,23 @@ test("leaves out aircraft whose position is too old to be useful", () => {
   expect(version?.callsigns).toHaveLength(1);
 });
 
+test("leaves out aircraft on the ground, where a path ends and the next one begins", () => {
+  const airspace = createAirspace();
+  const parked = { icao24: "a00000", callsign: "PARKED", onGround: true };
+  const version = airspace.publish(at(100, parked, { callsign: "FLYING" }));
+  expect([version?.callsigns, version?.world.count]).toEqual([["FLYING"], 1]);
+  expect(airspace.aircraft("a00000")).toBeNull();
+  expect(airspace.aircraft("8960f8")).toMatchObject({ callsign: "FLYING", altitudeFeet: 38_000 });
+
+  airspace.publish(at(160, { ...parked, onGround: false, latitude: 41 }));
+  expect(airspace.path("a00000"), "starts at the airport").toEqual([[40, 23]]);
+  airspace.publish(at(500, { ...parked, onGround: false, latitude: 42 }));
+  expect(airspace.path("a00000")).toEqual([
+    [40, 23],
+    [42, 23],
+  ]);
+});
+
 test("ignores a picture that isn't newer, so a version never changes", () => {
   const airspace = createAirspace();
   const first = airspace.publish(at(100, {}));
@@ -73,6 +90,12 @@ test("restores a saved version exactly, and refuses one that is damaged", () => 
   const restarted = createAirspace();
   restarted.restore(saved);
   expect(restarted.current()).toEqual(version);
+
+  // Saved by a version of this API that still showed them.
+  const older = createAirspace();
+  const landed = { ...plane, icao24: "a00000", onGround: true };
+  older.restore({ world: encodeSnapshot(100, [landed, plane]), callsigns: ["LANDED", "FLYING"] });
+  expect(older.current()?.callsigns).toEqual(["FLYING"]);
 
   expect(() => createAirspace().restore({ ...saved, callsigns: ["ONE"] })).toThrow(/2 aircraft/);
   expect(() => createAirspace().restore({ ...saved, world: saved.world.subarray(1) })).toThrow();

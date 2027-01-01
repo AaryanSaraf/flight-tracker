@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { catchError } from "next/error";
-import type { LiveFeed } from "@/lib/live-feed";
+import type { GlobeProps } from "./ui/globe";
 
 // WebGL can't render on the server, and three.js is by far the largest download on the page,
 // so it loads after the page itself is visible.
@@ -18,10 +18,10 @@ const GlobeBoundary = catchError(() => (
   </p>
 ));
 
-export function GlobeView({ feed }: { feed: LiveFeed }) {
+export function GlobeView(props: GlobeProps) {
   return (
     <GlobeBoundary>
-      <Globe feed={feed} />
+      <Globe {...props} />
     </GlobeBoundary>
   );
 }

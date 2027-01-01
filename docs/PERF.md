@@ -75,6 +75,59 @@ The first visit downloads 517 KB, 8 KB more than after phase 2, and still has no
 
 Also checked: six updates while zoomed in left the number of GPU buffers unchanged, and the labels didn't flicker.
 
+## Choosing and searching
+
+`pnpm perf`, with 10,000 aircraft, 985 airports and 538 airlines, at the screen's own pace:
+
+| | Longest block | Target |
+| --- | --- | --- |
+| Typing 17 letters into the search | none over 50 ms | 50 ms |
+| Choosing an airline, which fades the others | none over 50 ms | 50 ms |
+| Choosing a flight, which draws its route | none over 50 ms | 50 ms |
+| Dragging with a route and two stopovers drawn | none over 50 ms, and 5.9 ms on the GPU at 95% | 50 ms, 16.7 ms |
+
+In the browser, making the flight book takes 4.5 ms and answering one letter 2 to 3 ms.
+
+The page download grew from 517 to 557 KB: the search list, the icons and the thick lines of the route.
+
+| Change | Before | After | |
+| --- | --- | --- | --- |
+| Preparing the route's shaders before a flight is chosen | 26 to 35 ms for the first flight | 15 to 21 ms, but a new block of 55 ms while loading | **Taken out** |
+
+**Two ways this measurement was wrong at first.** Without the screen's limit on frames, the first flight chosen blocked the page for 305 ms, because its shader waited behind everything in the GPU's queue. And when the testing tool clicked from outside, working out where to click took 50 ms of its own. So this test runs at the screen's pace and clicks from inside the page.
+
+## Who is flying where
+
+Measured with one real snapshot and the real files. Of its 8,177 aircraft, 7,276 were in the air, and only those are counted here.
+
+| Known for how many aircraft | |
+| --- | --- |
+| Airline | 89%, or 6,440 |
+| A route in the file | 80%, or 5,807 |
+| A route that we show | **75%, or 5,474** |
+| A stopover outside the leg being flown | 4%, or 284 |
+| In the aircraft table | 99.6%, or 7,245 |
+| With the name of its type | 95%, or 6,877 |
+
+The 333 routes we don't show can't be right: the way over the aircraft's position is over 30% longer than the direct one, or it flies away from where it should be going.
+
+| What is sent, with brotli 4 | |
+| --- | --- |
+| Airlines, airports and routes of one version | 56.5 KB, 192 KB before |
+| Callsigns | 25.7 KB |
+| **Together** | **82 KB**, target 100 KB |
+| Positions, now without aircraft on the ground | 89.2 KB, 100.7 KB with them |
+| With every airport there is, once | 118 KB for the airports alone |
+
+| Importing | Rows | Time |
+| --- | --- | --- |
+| Airlines | 5,911 | 0.2 s |
+| Airports | 34,131 | 0.6 s |
+| Routes | 633,186 | 8.2 s |
+| Aircraft | 601,816 | 7.6 s |
+
+Meanwhile the API was never busy for more than 49 ms at a time and used at most 150 MB of memory. The tables take 122 MB on disk. After that, one version's file takes 40 to 106 ms to make, once for everybody, and looking up one aircraft 0.4 ms.
+
 ## Size of one world update
 
 One real OpenSky snapshot from 2027-01-01, 5,011 aircraft.

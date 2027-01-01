@@ -8,7 +8,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **1. Live feed** (done) | An API serving the world's aircraft within budget | A simulated 24 hours stays within 3,600 credits. 1,000 viewers cause no more upstream calls than 1 |
 | **2. Aircraft on the globe** (done) | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
 | **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
-| **4. Flight details** | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
+| **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
 | **6. Launch** | A public URL | Your approval |
 
@@ -66,14 +66,24 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **To judge by eye**: how soon labels appear, and how many.
 
-## Phase 4: what is known already
+## Phase 4: done
 
-The rest is planned when phase 3 is finished. Search needs these, in order. **H** suits an unattended harness run, **you + Claude** needs a decision or an eye:
+- [x] Airlines, airports, routes and aircraft from four public files, kept in Postgres and refreshed every day or week
+- [x] Which part of its route a flight is on, and no route where the listed one can't be right
+- [x] The path flown, recorded from our own updates
+- [x] One file per version that says who everybody is, and search in the browser from it
+- [x] Card, list, search box, and the choice of from, to or either
+- [x] Choosing an aircraft on the globe, and fading the others while filtering
+- [x] Its route as a dotted line along the shortest way, with stopovers where they are known
+- [x] Only aircraft in the air, everywhere
+- [x] Links to an aircraft
+- [x] Layout for phones
 
-1. **H** Daily import of adsb.lol's route and airport files, and an airline table. Tested with a small recorded sample
-2. **H** Turning typed text into matches: callsigns, flight numbers, airlines, airports. Tested with shared airline codes and leading zeros
-3. **H** Routes, airports and airlines added to the callsign lookup, which exists since phase 3
-4. **you + Claude** Search box, fading, and the from, to or either choice
+**Gate**: all three parts pass, as browser tests in `flights.test.ts`. One goes from searching to an open card with the keyboard alone and sees no request while typing. Another opens a flight whose route is unknown.
+
+**Not checked**: the same devices as in phase 2, and a screen reader. The names and roles are there, but nobody has listened to them.
+
+**To judge by eye**: how well the dotted route stands out from the dots of the land, how far the others fade, and how the list "In view" feels while the globe turns.
 
 ## Later phases
 
