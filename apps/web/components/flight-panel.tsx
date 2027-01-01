@@ -8,6 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { BookState } from "@/lib/book-loader";
 import { callsignAt, type Flight, type FlightBook, indexOfAddress } from "@/lib/flight-book";
 import type { Point } from "@/lib/great-circle";
+import type { LiveFeed } from "@/lib/live-feed";
 import { nearestTo } from "@/lib/nearby";
 import { type Direction, type Filter, passing } from "@/lib/search";
 import { FlightCard } from "./flight-card";
@@ -77,6 +78,7 @@ function addressesOf(book: FlightBook, filter: Filter): number[] {
 }
 
 export type FlightPanelProps = {
+  feed: LiveFeed;
   latest: { live: Live; snapshot: Snapshot } | null;
   bookState: BookState;
   typed: string;
@@ -112,6 +114,7 @@ export function FlightPanel(props: FlightPanelProps) {
       />
       {flight && (
         <FlightCard
+          feed={props.feed}
           flight={flight}
           aircraft={snapshot && index >= 0 ? aircraftAt(snapshot, index) : null}
           details={details}

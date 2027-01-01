@@ -19,6 +19,10 @@ const OLDEST_POSITION_SECONDS = 255;
 const CLOCK_TOLERANCE_SECONDS = 5 * 60;
 /** A viewer may ask for a version just after the next one appears, so a few stay available. */
 const VERSIONS_KEPT = 5;
+/** With less than this share of the last picture's aircraft, the source is in trouble. The sky doesn't empty. */
+const SMALLEST_SHARE = 0.5;
+/** After this long the last picture is so old that half a new one is better. The page stops predicting then. */
+const WORTH_KEEPING_SECONDS = 600;
 
 /** Encoded once, for every viewer. */
 export type SharedFile = { plain: Buffer<ArrayBuffer>; brotli: Buffer<ArrayBuffer> };
@@ -70,6 +74,10 @@ export function createAirspace(): Airspace {
       .filter((one) => !one.onGround)
       // A steady order, so the same aircraft stay neighbours from one version to the next.
       .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1));
+    const [last] = versions;
+    const isShort = last && flying.length < SMALLEST_SHARE * last.world.count;
+    if (isShort && observedAt - last.observedAt < WORTH_KEEPING_SECONDS)
+      throw new Error(`Only ${flying.length} aircraft, after ${last.world.count} in the last picture`);
     const world = encodeSnapshot(observedAt, flying);
     const callsigns = flying.map((one) => one.callsign);
     const added: Version = {

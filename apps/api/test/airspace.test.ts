@@ -77,6 +77,17 @@ test("refuses a picture from the future, which would block every one after it", 
   expect(airspace.publish(at(now + 60, {})), "a clock that is a little off is fine").not.toBeNull();
 });
 
+test("keeps the last picture when most aircraft suddenly go missing, but not for ever", () => {
+  const airspace = createAirspace();
+  const [one, two, three] = [{ icao24: "000001" }, { icao24: "000002" }, { icao24: "000003" }];
+  airspace.publish(at(1_000, one, two, three));
+  expect(() => airspace.publish(at(1_096, one))).toThrow("Only 1 aircraft, after 3");
+  expect(airspace.current()?.version).toBe(1_000);
+  expect(airspace.publish(at(1_192, one, two))?.version, "two of three is possible").toBe(1_192);
+  expect(() => airspace.publish(at(1_288))).toThrow("Only 0 aircraft");
+  expect(airspace.publish(at(1_792, { icao24: "000009", onGround: true }, one))?.version).toBe(1_792);
+});
+
 test("keeps the last few versions, not all of them", () => {
   const airspace = createAirspace();
   for (let time = 1; time <= 8; time++) airspace.publish(at(time, {}));

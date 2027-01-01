@@ -10,7 +10,7 @@ This is a learning and portfolio project. Performance work is a goal in itself, 
 2. Rotate and zoom the globe without stutter. Closer in, callsigns appear beside the aircraft and the land gets finer.
 3. Select an aircraft, on the globe or from a list, and see callsign, airline, type, altitude, speed, route and progress. Its route is a dotted line on the globe, the shortest way between its airports, and solid where we have seen it fly. Stopovers are points on that line when we know them.
 4. Search by callsign, flight number, airline or airport, in one box.
-5. Tell how old the data is, and that it is stale if the source is down.
+5. Tell how old the data is, and that it is stale if the source is down. [Most of the page keeps working](#when-something-is-down).
 6. Watch the globe turn by itself, change its speed, or switch that off. It stops as soon as they interact.
 
 ### Search
@@ -36,6 +36,14 @@ Typing shows matches in three groups: flights, airlines and airports.
 - Any drag, zoom, click, arrow or zoom key on the globe or use of search stops it at once, and the globe follows the visitor.
 - It starts again 10 seconds after the last input, but not while an aircraft is selected, a search is active, or the view is zoomed in closer than the opening view.
 - For visitors whose device asks for reduced motion, it starts switched off.
+
+### When something is down
+
+| What | What a visitor sees |
+| --- | --- |
+| The source of positions | The last picture, its age, and "Waiting for newer positions". Aircraft stop where they were last seen and turn faint. Search, list and routes work. The card says "Last seen 1 h ago", and no longer how much time is left |
+| Our database | Nothing unusual, except that a card can lack the type and registration, and a flight that has just appeared its airline and route |
+| Our API | The page as it was, for those who have it open. New visitors read that the flight data can't be reached. Both recover without a reload |
 
 ## Where each field in the reference design comes from
 
@@ -73,7 +81,7 @@ Measured on the production build. "Today" is from 2027-01-01, on an M1 Mac in he
 | Who everybody is, compressed | 100 KB or less | 82 KB, with 7,276 real aircraft in the air |
 | Requests caused by typing in the search box | 0 | 0, tested in a browser |
 | Longest main-thread block while searching or choosing | 50 ms or less | none over 50 ms |
-| Requests one API process handles | 1,000 per second, 95th percentile under 50 ms | not measured |
+| Requests one API process handles | 1,000 per second, 95th percentile under 50 ms | 1,000 per second at 3.1 ms, and 8,000 at 2.4 ms |
 
 ## Not in scope
 

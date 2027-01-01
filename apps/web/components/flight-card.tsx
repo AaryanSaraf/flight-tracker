@@ -4,9 +4,12 @@ import type { AircraftDetails, Airport, SnapshotAircraft } from "@flight-tracker
 import { PlaneIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ageInWords, isStale } from "@/lib/age";
 import { type Flight, titleOf } from "@/lib/flight-book";
+import type { LiveFeed } from "@/lib/live-feed";
 import { inHours, progressOf } from "@/lib/progress";
 import { restOfRoute } from "@/lib/rest-of-route";
+import { useAge } from "./use-age";
 
 /** "BOEING 777-300ER" shouts. Words with digits, and short ones such as ATR, are names and stay. */
 const calmly = (type: string) =>
@@ -32,11 +35,14 @@ function Way({
   from,
   to,
   stops,
+  old,
 }: {
   aircraft: SnapshotAircraft;
   from: Airport;
   to: Airport;
   stops: readonly Airport[];
+  /** Its position is too old to say how much time is left. */
+  old: boolean;
 }) {
   const { share, minutesLeft } = progressOf(aircraft, from, to);
   const { before, after } = restOfRoute(stops, from, to);
@@ -66,7 +72,7 @@ function Way({
         />
       </div>
       <div className="text-sm text-muted-foreground empty:hidden">
-        {minutesLeft !== null && <p>About {inHours(minutesLeft)} left</p>}
+        {minutesLeft !== null && !old && <p>About {inHours(minutesLeft)} left</p>}
         {before.length > 0 && <p>Came from {named(before.slice(0, -1))}</p>}
         {after.length > 0 && <p>Continues to {named(after.slice(1))}</p>}
       </div>
@@ -84,12 +90,14 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 }
 
 export function FlightCard({
+  feed,
   flight,
   aircraft,
   details,
   listed,
   onClose,
 }: {
+  feed: LiveFeed;
   flight: Flight;
   /** Null once it is no longer in the picture. */
   aircraft: SnapshotAircraft | null;
@@ -99,6 +107,9 @@ export function FlightCard({
   onClose: () => void;
 }) {
   const title = titleOf(flight);
+  // Its position was already this old when the picture was taken.
+  const age = (useAge(feed) ?? 0) + (aircraft?.positionAgeSeconds ?? 0);
+  const old = isStale(age);
   return (
     <Card role="region" aria-label={`Flight ${title}`} className="gap-5 rounded-lg p-5 shadow-none">
       <div className="flex items-start justify-between gap-4">
@@ -116,8 +127,9 @@ export function FlightCard({
           This aircraft is no longer in the picture. It may have landed, or left the area with receivers.
         </p>
       )}
+      {aircraft && old && <p className="text-sm">Last seen {ageInWords(age)}</p>}
       {aircraft && flight.from && flight.to && (
-        <Way aircraft={aircraft} from={flight.from} to={flight.to} stops={details?.stops ?? []} />
+        <Way aircraft={aircraft} from={flight.from} to={flight.to} stops={details?.stops ?? []} old={old} />
       )}
       {aircraft && listed && !(flight.from && flight.to) && (
         <p className="text-sm text-muted-foreground">Its route isn’t known.</p>

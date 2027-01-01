@@ -102,7 +102,7 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 | `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels, search and the list |
 | `GET /v1/snapshots/:version/flights` | One year, `immutable`. 503 and not cached before the first import | Airlines, airports and routes, for search and the list |
 | `GET /land/:version/:tile.bin`, from the web app | One year, `immutable` | Finer land for the area in view |
-| `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found" | Asked only for the chosen aircraft |
+| `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found". 10 seconds if the database could not be asked | Asked only for the chosen aircraft |
 
 `nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
 
@@ -135,7 +135,7 @@ The sums exist twice, in the shader and in `motion.ts`. A browser test flies one
 
 **The path flown** is put together in `airspace` from the updates we get anyway. OpenSky's `/tracks` would have cost credits for every click. In return, a path starts when we first saw the aircraft and is lost on a restart. It starts again after a landing or 15 minutes out of sight. A point is kept every 5 minutes and at every turn. [paths.ts](../apps/api/src/business/modules/airspace/paths.ts)
 
-**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. Until the first import is done, the answer is a 503 that nobody may cache.
+**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. What was looked up for one version is remembered for the next, so only flights that are new need the database. [memory.ts](../apps/api/src/business/modules/flights/memory.ts) Until the first import is done, the answer is a 503 that nobody may cache.
 
 **Search runs in the browser** from that file, so typing causes no requests. Like everything that exists per aircraft, it stays in typed arrays. [search.ts](../apps/web/lib/search.ts)
 
@@ -180,6 +180,22 @@ Closer in, two things appear: callsigns beside the aircraft, and six more land d
 
 **Turning slows down as you get closer**, or a small movement of the mouse would throw the view across a continent.
 
+## When something fails
+
+| What fails | What happens | Tested in |
+| --- | --- | --- |
+| The provider, for an hour | The last picture stays, with its real age. We try less and less often, up to every 10 minutes | `live.test.ts`, `outage.test.ts` |
+| The provider sends under half of the aircraft | We keep the last picture for up to 10 minutes, because the sky doesn't empty that fast. After that, half a picture is better than an old one | `airspace.test.ts` |
+| The database is gone | Positions never needed it. The flight list and paths come from memory. Type and registration are missing | `outage.db.test.ts` |
+| The database is frozen | The same, after waiting 2 seconds. Only questions about one aircraft or a new flight wait | `outage.db.test.ts` |
+| Our API | The page keeps what it has and tries again | `outage.test.ts` |
+
+- **Half an answer is kept for 10 seconds.** Long enough to protect a database in trouble, and short enough that the whole answer soon replaces it.
+- **Error messages stay in the log.** Visitors get one general sentence that nobody may cache.
+- **The log holds only what goes wrong.** Two lines for each request would be 36 GB a day at 1,000 requests a second, and cost a fifth of the processor time.
+
+**The load test** starts the real `main.ts`, with one file loaded before it that replaces the internet by an invented OpenSky and invented directory files. It uses its own database schema, so it costs no credits and leaves the development data alone. Visitors arrive at random moments, and each request is timed from when it was due, so a slow API can't hide by making visitors wait their turn. [load/](../apps/api/load/)
+
 ## The optimisation catalogue
 
 Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't help, it comes out again.
@@ -202,7 +218,9 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 
 | Technique | What goes wrong without it | Phase |
 | --- | --- | --- |
-| Sharing one request between simultaneous callers | 500 people click one aircraft and cause 500 lookups | 1 |
+| Sharing one request between simultaneous callers | Everybody asks for a new version at once, and each makes the flight list again. Done for that. Looking up one aircraft is too quick to need it | 1, 4 |
+| Remembering what the last version looked up | Every version asks the database about thousands of flights it already knew. **Done** | 5 |
+| Not logging every request | 36 GB of log a day at 1,000 requests a second. **Done** | 5 |
 | Knowing the price list | Any box over 400 square degrees costs the same 4 credits as the whole world, so "just the visible area" often saves nothing | 1 |
 | Random delay on timers | Every browser asks in the same second | 1 |
 | Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time. **Done** | 2 |
