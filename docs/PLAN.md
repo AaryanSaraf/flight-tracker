@@ -120,6 +120,17 @@ Hosting isn't what this project is about, so it stays on your own computer for n
 
 **Found on the way**: with 10,000 aircraft, the arrival of new positions can block the page for a little over 50 ms on a busy computer. Phase 4 had that too. [PERF.md](PERF.md#the-globe) has the numbers.
 
+## After phase 6: changes you asked for
+
+- [x] Only flights with a known route, decided by the API
+- [x] A selected flight: the camera frames its route, the others step back, and the globe stops
+- [x] Route solid behind the aircraft and dashed ahead, in yellow, with a light that runs to the destination
+- [x] Larger aircraft
+- [x] The globe turns at all other times
+- [x] Dark theme
+
+**To judge by eye**: the size of the aircraft over Europe and North America, where they now overlap more at the opening view, and the yellow of the route.
+
 ## Using your harness
 
 **It fits, and it is set up.** Tested on a throwaway copy, running each command in the harness's own sandbox:
@@ -155,7 +166,7 @@ A task that depends on another waits until you merge the first one, so expect to
 | TypeScript on both sides | Web and API share the binary format and types | Go or Rust API |
 | Postgres | Matches your diagram; also provides the lock for a single poller | SQLite for a single server |
 | Search in the browser, not on the server | Instant results, and no request per keystroke | A search endpoint, if we add flights that aren't in the air |
-| The globe starts turning again after 10 idle seconds, unless you selected, searched or zoomed in | It never pulls you away from what you are looking at | Stay still until the visitor turns it back on |
+| The globe always turns, except while a flight is selected or the visitor moves it | Your choice, after seeing it stop for every search and zoom | Stay still until the visitor turns it back on |
 | Timed requests, not a live connection | Data changes every 16 to 96 s, and caches can serve it | Server-sent events |
 
 ## Open questions for you

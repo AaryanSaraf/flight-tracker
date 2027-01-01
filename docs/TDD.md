@@ -78,6 +78,13 @@ Each poll produces a version, encoded once in a compact binary format: 16 bytes 
 
 Aircraft whose position is over 255 seconds old are left out. In one real snapshot that was 190 of 5,201, the oldest by 4 hours. So are those on the ground, 901 of 8,177 in another. They are dropped after the recorded paths have seen them, because a landing is where a path ends.
 
+**Only flights with a known route are shown.** The service that publishes a picture first asks `flights` for the route of everybody in the air, and passes on who has one. In one real picture that was 5,332 of 8,665. [history.ts](../apps/api/src/business/service/history.ts)
+
+- **It is decided once, on the server**, so the globe, the list, the search and the count can't disagree, and nobody downloads aircraft they won't see.
+- **It looks at the rounded position**, the one visitors get. A route that fits only the exact one would otherwise be missing from the card.
+- **Without any routes, everybody is shown.** That is so until the first import is done, or if the database is gone when the API starts. An empty globe would be worse.
+- **Whether a picture is complete** is judged by all aircraft in it, and not by those shown. Otherwise the first picture with routes could look like a source in trouble.
+
 | Field | Bytes | Precision |
 | --- | --- | --- |
 | Aircraft address | 3 | exact |
@@ -141,7 +148,7 @@ The sums exist twice, in the shader and in `motion.ts`. A browser test flies one
 
 **The path flown** is put together in `airspace` from the updates we get anyway. OpenSky's `/tracks` would have cost credits for every click. In return, a path starts when we first saw the aircraft and is lost on a restart. It starts again after a landing or 15 minutes out of sight. A point is kept every 5 minutes and at every turn. [paths.ts](../apps/api/src/business/modules/airspace/paths.ts)
 
-**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. What was looked up for one version is remembered for the next, so only flights that are new need the database. [memory.ts](../apps/api/src/business/modules/flights/memory.ts) Until the first import is done, the answer is a 503 that nobody may cache.
+**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. What was looked up for one version is remembered for the next, so only flights that are new, or that have no route, need the database. [memory.ts](../apps/api/src/business/modules/flights/memory.ts) Until the first import is done, the answer is a 503 that nobody may cache.
 
 **Search runs in the browser** from that file, so typing causes no requests. Like everything that exists per aircraft, it stays in typed arrays. [search.ts](../apps/web/lib/search.ts)
 
@@ -151,7 +158,7 @@ The sums exist twice, in the shader and in `motion.ts`. A browser test flies one
 
 **When it is downloaded.** After the first aircraft are drawn, so it never delays them. A callsign rarely changes in flight, so it stays useful for later versions, matched by address. It is fetched again with every version while someone is searching or filtering, and otherwise every 10 minutes. [book-loader.ts](../apps/web/lib/book-loader.ts)
 
-**How matches stand out.** Each aircraft has one brightness value on the GPU. It is rewritten when the filter or the version changes, never per frame. Faded aircraft have no label and take no room from the others.
+**How matches stand out.** Each aircraft has one brightness value on the GPU. It is rewritten when the filter or the version changes, never per frame. Faded aircraft have no label and take no room from the others. While a flight is selected, all others step back through one number that they share, so nothing is rewritten and a click on another one still works.
 
 **If it fails**, the globe keeps working and the search box says search is unavailable.
 
@@ -159,15 +166,15 @@ The sums exist twice, in the shader and in `motion.ts`. A browser test flies one
 
 - **Finding what was clicked** is done in JavaScript, once per click: the same sums as the shader for every aircraft, and the nearest within 12 pixels of a mouse or 24 of a finger. Asking the GPU would mean waiting for it. [pick.ts](../apps/web/lib/pick.ts)
 - **A drag that ends on an aircraft is not a click**, if it moved more than 5 pixels.
-- **The route** is the shortest way over the globe, dotted, and solid where we have recorded the path. Other legs of the same flight are fainter. The dots are measured on the screen in the shader, because the line's own dashes have a length on the ground and turn into long stripes closer in. [route.ts](../apps/web/components/globe/route.ts)
-- **The camera** turns to a flight chosen in the list or the search, but not to one chosen on the globe, since the visitor is looking at it already. It stops when they take over, and jumps for visitors who asked for reduced motion.
+- **The route** is solid up to the aircraft: the recorded path, and before that the shortest way from the origin. Ahead it is the shortest way to the destination, dashed. Other legs of the same flight are fainter. The dashes are drawn in the shader, because the line's own have a length on the ground and turn into long stripes closer in. Ours only double or halve with the zoom. The light that runs along them is one more number for the same shader. The shaders are compiled once the page is at rest, or the first flight chosen would block it. [route.ts](../apps/web/components/globe/route.ts)
+- **The camera** looks at the middle of the route, from as close as it can with both airports in view. If the route is too long for that, it stays near the aircraft. [frame-flight.ts](../apps/web/lib/frame-flight.ts) Afterwards it goes back to the distance it came from, unless the visitor has zoomed meanwhile. It stops when they take over, and jumps for visitors who asked for reduced motion.
 
 ### 6. Turning by itself
 
 - **The camera moves, not the Earth**, so aircraft positions need no extra work. The lights move with the camera, or the far side would be dark.
 - **Turn by elapsed time.** The `autoRotate` built into our globe controls turns a fixed amount per frame, so a 120 Hz screen would spin twice as fast as a 60 Hz one. We move the camera ourselves.
-- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, and the view isn't zoomed in. Also only when nothing is selected and no search is active. It is a plain function in [spin.ts](../apps/web/lib/spin.ts), so it is tested without a browser.
-- **No extra downloads.** It only turns at the opening zoom or further out, where the world snapshot is enough and no tiles are needed.
+- **Two rules decide.** Which speed: the one the visitor picked, or else normal, and off while a flight is selected. And whether it turns now: not while the visitor moves the globe, and for a second after. They are plain functions in [spin.ts](../apps/web/lib/spin.ts), so they are tested without a browser.
+- **Slower closer in**, by the same share as the mouse. At the closest zoom a normal turn would otherwise cross the whole view in about 3 seconds. Turning there loads finer land as it goes. There are only 108 tiles, 315 KB in all, and they come from our own files.
 
 ### 7. Detail where you look
 
@@ -268,6 +275,10 @@ Postgres holds what is slow to fetch or must survive a restart. Tables are added
 | `airport`, `airline` | Codes, names, cities and places | 4 |
 | `directory_import` | When each of those four was last replaced | 4 |
 
+## Light and dark
+
+The colours are pairs in [globals.css](../apps/web/app/globals.css), and the browser picks one of each by the device's setting. A choice made with the button is stored in the browser and written on the root element, which overrides that. A few letters of script inside the page do this before the first paint, or a dark page would flash white. Choosing what the device wants anyway removes the stored choice, so the page follows the device again. The globe itself is dark in both. [theme.ts](../apps/web/lib/theme.ts)
+
 ## The globe component
 
 It started as Aceternity's globe. What we changed, and why:
@@ -285,7 +296,7 @@ It started as Aceternity's globe. What we changed, and why:
 | OpenSky is unreachable from some networks | With a VPN on, every connection from the development Mac timed out. Without it, all of them worked | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
 | OpenSky refuses the hosting provider's address | Not confirmed either way | Same test. The poller can run somewhere else and push snapshots |
 | Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
-| Routes missing or wrong | 80% of 7,276 airborne aircraft had a route, and about 1 in 20 of those can't be right | Show none if it doesn't fit, say so in the card, and label airport lists "with a known route" |
+| Routes missing or wrong | 62% to 75% of airborne aircraft have a route that fits. About 1 in 20 listed routes can't be right | Leave out those without one, and label airport lists "with a known route" |
 | One of the four files moves or changes its format | Each has a single publisher | The old copy stays. The API logs a warning every hour |
 | Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
 | 10,000 aircraft is a guess at the peak | On 2027-01-01, a public holiday, there were about 5,300 around 09:00 UTC and 7,794 at 13:41 UTC. 7,528 of those were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |

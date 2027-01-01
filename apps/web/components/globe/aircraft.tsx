@@ -34,7 +34,10 @@ import { createLabels, LABELS_BELOW } from "./labels";
 import { createRoute, type Route } from "./route";
 
 const GLIDE_SECONDS = 1.2;
-const SELECTED = { color: "#ffe3b8", size: 1.8 };
+/** `size` is compared with the others, and it is never smaller than `pixels`. */
+const SELECTED = { color: "#fff3d6", size: 1.7, pixels: 40 };
+/** How fast the others step back, and return. */
+const FOLLOW_SECONDS = 0.5;
 /** How far from an aircraft a click or a finger still means it, in CSS pixels. */
 const REACH = { mouse: 12, touch: 24 };
 /** Moving further than this while holding is a drag. */
@@ -52,18 +55,18 @@ function planeShape(): BufferGeometry {
 }
 
 /** Small enough at the opening view that Europe is thousands of aircraft and not one patch of colour. */
-const OPENING_PIXELS = 5.5;
+const OPENING_PIXELS = 8;
 const OPENING_HEIGHT = 165;
 
 /** Icon size in CSS pixels at the middle of the globe. It grows as you zoom in, but slower than the land. */
 function iconPixels(height: number): number {
-  return OPENING_PIXELS * (OPENING_HEIGHT / height) ** 0.8;
+  return OPENING_PIXELS * (OPENING_HEIGHT / height) ** 0.75;
 }
 
 function createLayer() {
   const shape = planeShape();
   const pose = createPoseUniforms();
-  const { material, uniforms } = createAircraftMaterial(pose);
+  const { material, uniforms, stepBack } = createAircraftMaterial(pose);
   const labels = createLabels(pose);
   const mesh = new Mesh<BufferGeometry>(new InstancedBufferGeometry(), material);
   // It is always around the whole Earth, so there is nothing to work out.
@@ -76,6 +79,7 @@ function createLayer() {
       transparent: true,
       depthWrite: false,
       side: DoubleSide,
+      toneMapped: false,
     }),
   );
   highlight.matrixAutoUpdate = false;
@@ -86,6 +90,9 @@ function createLayer() {
   let selected: number | null = null;
   let shown: Shown | undefined;
   let arrivedAt = 0;
+  /** From 0 to 1, how far the others have stepped back. */
+  let following = 0;
+  let updatedAt = 0;
   const selectedPose: Pose = [0, 0, 0, 0, 0, 0];
   const [up, ahead, right, scaling] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
 
@@ -154,7 +161,10 @@ function createLayer() {
       return aircraftNear(shown.snapshot, now, seen, place, reach, (i) => bright[i] === 1);
     },
 
-    /** Returns true while the next frame will be different: aircraft are gliding, or labels are on their way. */
+    /**
+     * Returns true while the next frame will be different: aircraft are gliding or stepping back, labels are on
+     * their way, or a light runs along the route.
+     */
     update(camera: PerspectiveCamera, view: { width: number; height: number; dpr: number }, now: number) {
       if (!shown) return false;
       const height = camera.position.length() - EARTH_RADIUS;
@@ -166,6 +176,10 @@ function createLayer() {
       const moreLabels = labels.update(scale, iconPixels(height), view, now);
 
       const index = selected === null ? -1 : indexOfAddress(shown.snapshot.columns.address, selected);
+      const step = (now - updatedAt) / FOLLOW_SECONDS;
+      updatedAt = now;
+      following = index >= 0 ? Math.min(1, following + step) : Math.max(0, following - step);
+      stepBack(following);
       highlight.visible = index >= 0;
       if (index >= 0) {
         correct(
@@ -176,19 +190,20 @@ function createLayer() {
         );
         up.set(selectedPose[0], selectedPose[1], selectedPose[2]);
         ahead.set(selectedPose[3], selectedPose[4], selectedPose[5]);
-        const size = SELECTED.size * uniforms.size.value;
+        const size = Math.max(SELECTED.pixels, SELECTED.size * iconPixels(height)) * unitsPerPixel;
         highlight.matrix
           .makeBasis(right.crossVectors(ahead, up), ahead, up)
           .scale(scaling.setScalar(size))
           .setPosition(up.x * FLYING_RADIUS, up.y * FLYING_RADIUS, up.z * FLYING_RADIUS);
       }
-      route.update(
+      const moreRoute = route.update(
         index >= 0 ? [selectedPose[0], selectedPose[1], selectedPose[2]] : null,
         camera,
         view.height,
         now,
       );
-      return pose.glide.value > 0 || moreLabels;
+      const stepping = following > 0 && following < 1;
+      return pose.glide.value > 0 || stepping || moreLabels || moreRoute;
     },
 
     dispose() {
@@ -224,7 +239,8 @@ export type Choice = {
   selected: number | null;
   /** Of the selected aircraft. */
   route: Route | null;
-  onSelect: (address: number) => void;
+  /** Null for a click on nothing, which lets go of the selected aircraft. */
+  onSelect: (address: number | null) => void;
 };
 
 export function Aircraft({ feed, choice }: { feed: LiveFeed; choice: Choice }) {
@@ -265,6 +281,22 @@ export function Aircraft({ feed, choice }: { feed: LiveFeed; choice: Choice }) {
     };
   }, [feed, invalidate]);
 
+  // Once the page is at rest, or choosing the first flight would wait for four shaders. docs/PERF.md has the numbers.
+  useEffect(() => {
+    if (!parts) return;
+    const prepare = () => {
+      const { gl, camera, scene } = three();
+      gl.compile(parts.layer.group, camera, scene);
+    };
+    // Not every Safari can tell when it is at rest.
+    if (!("requestIdleCallback" in window)) {
+      const timer = setTimeout(prepare, 1_000);
+      return () => clearTimeout(timer);
+    }
+    const waiting = requestIdleCallback(prepare);
+    return () => cancelIdleCallback(waiting);
+  }, [parts, three]);
+
   const { book, filter, selected, route } = choice;
   useEffect(() => {
     const snapshot = feed.state().latest?.snapshot;
@@ -301,8 +333,10 @@ export function Aircraft({ feed, choice }: { feed: LiveFeed; choice: Choice }) {
       if (!pressedAt) return;
       const drag = Math.hypot(event.offsetX - pressedAt[0], event.offsetY - pressedAt[1]);
       pressedAt = null;
-      const found = drag <= DRAG_PIXELS && find(event);
-      if (found !== null && found !== false) latestChoice.current.onSelect(found);
+      if (drag > DRAG_PIXELS) return;
+      const found = find(event);
+      const { selected, onSelect } = latestChoice.current;
+      if (found !== null || selected !== null) onSelect(found);
     });
     on("pointermove", (event) => {
       if (event.pointerType !== "mouse" || event.buttons > 0) return;

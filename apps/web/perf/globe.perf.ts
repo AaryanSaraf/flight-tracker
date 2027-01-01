@@ -271,19 +271,17 @@ test("drawing 10,000 aircraft", async ({ page }) => {
 
   // Without a limit on frames, the browser can be seconds behind on so many mouse events.
   await page.waitForFunction(() => (window as unknown as { counts: Counts }).counts.releasedAt > 0);
-  // Waits for the movement after the drag to die down, and stays shorter than the globe's 10 idle seconds.
+  const spin = (name: string) =>
+    page.getByRole("radio", { name }).evaluate((button: HTMLElement) => button.click());
+  await spin("off");
+  // For the movement after the drag to die down.
   await page.waitForTimeout(3_000);
   await reset(page);
   await page.waitForTimeout(4_000);
   const still = await read(page);
 
-  // Drawing again is how we know that it turns again.
-  let drawn = 0;
-  while (drawn < 20) {
-    await reset(page);
-    await page.waitForTimeout(250);
-    drawn = (await read(page)).drawn;
-  }
+  await spin("normal");
+  await page.waitForTimeout(1_000);
   await reset(page);
   await page.waitForTimeout(4_000);
   const turning = await read(page);
@@ -297,7 +295,7 @@ test("drawing 10,000 aircraft", async ({ page }) => {
     "frame while turning, 95% ms": percentile(turning.frames, 0.95).toFixed(1),
     "GPU time per frame, 95% ms": percentile(turning.gpu, 0.95).toFixed(1),
     "draw calls per frame": Math.round(dragging.draws / Math.max(1, dragging.drawn)),
-    "frames drawn per second, left alone": still.drawn / 4,
+    "frames drawn per second, not turning": still.drawn / 4,
   });
 
   expect.soft(gpu, "a real GPU, or the numbers mean nothing").not.toMatch(/SwiftShader|llvmpipe/i);

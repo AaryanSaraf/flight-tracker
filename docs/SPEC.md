@@ -6,12 +6,13 @@ This is a learning and portfolio project. Performance work is a goal in itself, 
 
 ## What a visitor can do
 
-1. See every aircraft that is in the air, worldwide, moving smoothly and not jumping at each update. Those on the ground are left out everywhere.
+1. See every flight that is in the air with a known route, worldwide, moving smoothly and not jumping at each update. Aircraft on the ground or without a known route are left out everywhere.
 2. Rotate and zoom the globe without stutter. Closer in, callsigns appear beside the aircraft and the land gets finer.
-3. Select an aircraft, on the globe or from a list, and see callsign, airline, type, altitude, speed, route and progress. Its route is a dotted line on the globe, the shortest way between its airports, and solid where we have seen it fly. Stopovers are points on that line when we know them.
+3. Select an aircraft, on the globe or from a list, and see callsign, airline, type, altitude, speed, route and progress. The globe comes closer until the whole route is in view, if it fits, and the other aircraft step back. The route is a solid line for what it has flown and dashed for what is ahead, with a light that runs to the destination every few seconds. Stopovers are points on that line when we know them.
 4. Search by callsign, flight number, airline or airport, in one box.
 5. Tell how old the data is, and that it is stale if the source is down. [Most of the page keeps working](#when-something-is-down).
-6. Watch the globe turn by itself, change its speed, or switch that off. It stops as soon as they interact.
+6. Watch the globe turn by itself, change its speed, or switch that off.
+7. Use it in light or dark. It follows the device until they choose one with the button at the top.
 
 ### Search
 
@@ -24,7 +25,7 @@ Typing shows matches in three groups: flights, airlines and airports.
 | `EK` or `Emirates` | Every Emirates aircraft |
 | `JFK`, `KJFK` or `New York` | Aircraft flying from or to there, with a choice of from, to or either |
 
-- Picking a flight turns the globe to it and opens its card. The address bar then names the aircraft, so a reload or a shared link shows the same one.
+- Picking a flight turns the globe to it, as above, and opens its card. Closing the card, or a click on the globe where no aircraft is, lets go of it. While it is open, the address bar names the aircraft, so a reload or a shared link shows the same one.
 - Picking an airline or airport keeps the matching aircraft bright, fades the rest, and limits the list to the matches. Picking an airport also turns the globe to it. Clearing the choice brings everything back.
 - The list for an airport says "with a known route", because there may be others.
 - **Flight numbers won't always work.** 38% of the callsigns in the route file contain a letter, such as VLG400A, and those usually differ from the number on the ticket. When nothing matches, the box suggests searching by airline or airport.
@@ -33,9 +34,11 @@ Typing shows matches in three groups: flights, airlines and airports.
 
 - It turns on arrival, about once every 90 seconds at normal speed. One turn takes 3 minutes at slow and 30 seconds at fast.
 - A control offers off, slow, normal and fast. It changes the globe's turning, never the aircraft.
-- Any drag, zoom, click, arrow or zoom key on the globe or use of search stops it at once, and the globe follows the visitor.
-- It starts again 10 seconds after the last input, but not while an aircraft is selected, a search is active, or the view is zoomed in closer than the opening view.
-- For visitors whose device asks for reduced motion, it starts switched off.
+- It always turns, also while someone searches. It only stands still while the visitor drags, zooms or uses the arrow keys, and goes on a second later.
+- It stops while a flight is selected, and turns again once the visitor lets go of it.
+- Those are the defaults. A speed the visitor picks counts from then on, with or without a selected flight.
+- Zoomed in, it turns more slowly, so the ground passes at about the same pace on the screen.
+- For visitors whose device asks for reduced motion, it starts switched off, and there is no light on the route.
 
 ### When something is down
 
@@ -54,7 +57,7 @@ OpenSky gives positions, not flights. The rest comes from four public files, whi
 | Position, altitude, ground speed, heading, callsign | OpenSky `/states/all` | Direct from the aircraft |
 | Aircraft type, registration | The aircraft database of Mictronics | Over 99% of airborne aircraft are in it, 95% with a type |
 | Airline name and two-letter code | First three letters of the callsign, and the airline list of Virtual Radar Server | 89% of airborne aircraft. The rest are mostly private flights |
-| Origin and destination | adsb.lol's route file, by callsign. One download holds all 633,186 routes | 80% of airborne aircraft have one. We show 75%, because about 1 in 20 can't be right for where the aircraft is |
+| Origin and destination | adsb.lol's route file, by callsign. One download holds all 633,186 routes | 62% to 75% of airborne aircraft have one that can be right for where they are. The others are not shown |
 | Stopovers | The same file | 1 in 20 shown routes has one outside the leg being flown |
 | Path flown | Our own updates, put together | Starts when we first saw the aircraft, and is lost when the API restarts |
 | Time remaining | Our estimate from distance and speed | Shown as an estimate |

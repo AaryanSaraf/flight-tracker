@@ -1,7 +1,7 @@
 import { Color, DoubleSide, ShaderMaterial } from "three";
 import { aircraftPose, type createPoseUniforms, FLYING_RADIUS, float } from "./aircraft-pose";
 
-const COLOR = "#e3a688";
+const COLORS = { usual: new Color("#e3a688"), steppedBack: new Color("#9fada5") };
 
 /** Draws every aircraft in one call. */
 const vertexShader = /* glsl */ `
@@ -32,7 +32,7 @@ const fragmentShader = /* glsl */ `
 export function createAircraftMaterial(pose: ReturnType<typeof createPoseUniforms>) {
   const uniforms = {
     ...pose,
-    color: { value: new Color(COLOR) },
+    color: { value: COLORS.usual.clone() },
     size: { value: 1 },
   };
   const material = new ShaderMaterial({
@@ -43,5 +43,13 @@ export function createAircraftMaterial(pose: ReturnType<typeof createPoseUniform
     depthWrite: false,
     side: DoubleSide,
   });
-  return { material, uniforms };
+  return {
+    material,
+    uniforms,
+    /** From 0 to 1, how far they step back behind the one that is followed. */
+    stepBack(share: number) {
+      pose.following.value = share;
+      uniforms.color.value.lerpColors(COLORS.usual, COLORS.steppedBack, share);
+    },
+  };
 }

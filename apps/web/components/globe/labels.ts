@@ -91,7 +91,7 @@ const vertexShader = /* glsl */ `
     findAircraft(place, ahead);
     int i = int(letterIndex);
     float code = i < 4 ? firstLetters[i] : lastLetters[i - 4];
-    opacity = opacityAt(place) * shown * bright * smoothstep(1.0, 1.04, room / scale);
+    opacity = opacityAt(place) * shown * bright * (1.0 - following) * smoothstep(1.0, 1.04, room / scale);
     if (opacity == 0.0 || code < ${float(FIRST_LETTER)}) {
       // Nothing to draw. Outside the view, the GPU drops it here.
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

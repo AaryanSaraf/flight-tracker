@@ -1,5 +1,13 @@
 import type { AircraftDetails, Airport } from "@flight-tracker/contracts";
-import { CanvasTexture, Group, type PerspectiveCamera, Sprite, SpriteMaterial, SRGBColorSpace } from "three";
+import {
+  CanvasTexture,
+  Group,
+  type PerspectiveCamera,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace,
+  Texture,
+} from "three";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -8,15 +16,23 @@ import type { RestOfRoute } from "@/lib/rest-of-route";
 import { FLYING_RADIUS } from "./aircraft-pose";
 import { EARTH_RADIUS } from "./earth";
 
-const COLORS = { flown: "#e3a688", airport: "#ffe3b8", chip: "#101816", ink: "#f6f4ef" };
-const LEG = { dotted: true, width: 4, opacity: 0.9 };
-const OTHER_LEG = { ...LEG, opacity: 0.45 };
+const COLORS = { route: "#ffc145", airport: "#fff3d6", chip: "#101816", ink: "#f6f4ef" };
+/** In CSS pixels. The dashes leave room for the light that runs along them. */
+const WIDTH = { flown: 4, ahead: 7 };
+/** Of the legs before and after this one. */
+const OTHER_LEG = { opacity: 0.45 };
+/** One dash with its gap takes between one and two times this many CSS pixels. */
+const DASH_PIXELS = 20;
+/** A light runs from the aircraft to its destination, and again after a pause. */
+const LIGHT = { travelSeconds: 2, everySeconds: 3.5, pixels: 110 };
+/** Further along than any route is long. */
+const NO_LIGHT = 1e6;
 /** An airliner moves a third of a pixel in this time at the closest zoom. */
 const REDRAW_SECONDS = 1;
 /** Closer to the airport than this, a path starts at its runway. */
 const AT_THE_AIRPORT_KM = 30;
 /** Of an airport's picture, in CSS pixels. Its dot is in the middle. */
-const MARK = { width: 120, height: 64, dot: 5 };
+const MARK = { width: 120, height: 72, dot: 6 };
 
 export type Route = {
   from: Airport | null;
@@ -28,37 +44,57 @@ export type Route = {
 
 const DASHES = "if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard;";
 /**
- * Round dots as wide as the line, 1.5 to 3 widths apart. The material's own dashes have a length on the ground,
- * so they turn into long stripes closer in. These are measured on the screen, and look the same at every zoom
- * and from every side. Between them the distance only doubles or halves, so half of them always stay in place.
+ * Dashes with round ends, 0.6 of the line's width, and the light in all of it. The material's own dashes have a
+ * length on the ground, so they turn into long stripes closer in. `every` only doubles or halves with the zoom,
+ * so half of them always stay in place.
  */
-const DOTS = /* glsl */ `
+const ROUND_DASHES = /* glsl */ `
   // How much of half the line's width one pixel is, and how much of the way that half width covers.
   float pixel = length(vec2(dFdx(vUv.x), dFdy(vUv.x)));
   float halfWidth = length(vec2(dFdx(vLineDistance), dFdy(vLineDistance))) / pixel;
   // Where two pieces of the line meet, the distance stands still.
   if (halfWidth < 1e-4) discard;
-  float every = exp2(ceil(log2(3.0 * halfWidth)));
-  float along = (mod(vLineDistance + 0.5 * every, every) - 0.5 * every) / halfWidth;
-  alpha *= 1.0 - smoothstep(1.0 - pixel, 1.0, length(vec2(vUv.x, along)));
+  float fromMiddle = abs(mod(vLineDistance + 0.5 * every, every) - 0.5 * every);
+  float pastStraight = max(0.0, fromMiddle - 0.2 * every) / halfWidth;
+  float dash = 1.0 - smoothstep(0.6 - pixel, 0.6, length(vec2(vUv.x, pastStraight)));
+  float behindLight = vLineDistance - light;
+  float glow = behindLight < 0.0 ? 0.0 : max(0.0, 1.0 - behindLight / tail);
+  // Round at its head, and from white back to the line's own colour at its tail.
+  float beforeRound = max(0.0, 1.0 - behindLight / halfWidth);
+  float inLine = 1.0 - smoothstep(1.0 - pixel, 1.0, length(vec2(vUv.x, beforeRound)));
+  alpha *= max(dash, glow * inLine);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), glow * glow);
 `;
 
-function createLine(color: string, { dotted = false, width = 2, opacity = 1 } = {}) {
+function createLine({ dashed = false, opacity = 1 } = {}) {
   const material = new LineMaterial({
-    color,
-    linewidth: width,
-    dashed: dotted,
+    color: COLORS.route,
+    linewidth: dashed ? WIDTH.ahead : WIDTH.flown,
+    dashed,
     transparent: true,
     opacity,
     depthWrite: false,
+    // It would turn the brightest colours on the globe dull.
+    toneMapped: false,
   });
-  if (dotted) {
+  const uniforms = {
+    /** Of the way, from one dash to the next. */
+    every: { value: 1 },
+    /** Where on the way the light is, and how much of the way it covers. */
+    light: { value: NO_LIGHT },
+    tail: { value: 1 },
+  };
+  if (dashed) {
     if (!material.fragmentShader.includes(DASHES)) throw new Error("This three.js draws dashes differently");
-    material.fragmentShader = material.fragmentShader.replace(DASHES, DOTS);
+    Object.assign(material.uniforms, uniforms);
+    const declared = Object.keys(uniforms).map((name) => `uniform float ${name};\n`);
+    material.fragmentShader = declared.join("") + material.fragmentShader.replace(DASHES, ROUND_DASHES);
   }
   const line = new Line2(new LineGeometry(), material);
   line.frustumCulled = false;
   line.visible = false;
+  line.renderOrder = 1;
+  let length = 0;
   return {
     line,
     draw(points: readonly Point[]) {
@@ -68,7 +104,15 @@ function createLine(color: string, { dotted = false, width = 2, opacity = 1 } = 
       line.geometry.dispose();
       line.geometry = new LineGeometry();
       line.geometry.setPositions(points.flatMap((point) => point.map((axis) => axis * FLYING_RADIUS)));
-      if (dotted) line.computeLineDistances();
+      if (!dashed) return;
+      line.computeLineDistances();
+      length = line.geometry.getAttribute("instanceDistanceEnd").getX(points.length - 2);
+    },
+    /** `light` is how far the light has come, from 0 at the line's last point to 1 past its first. */
+    update(unitsPerPixel: number, light: number | null) {
+      uniforms.every.value = 2 ** Math.ceil(Math.log2(DASH_PIXELS * unitsPerPixel));
+      uniforms.tail.value = Math.min(LIGHT.pixels * unitsPerPixel, length / 2);
+      uniforms.light.value = light === null ? NO_LIGHT : length - light * (length + uniforms.tail.value);
     },
     dispose() {
       line.geometry.dispose();
@@ -94,16 +138,16 @@ function drawMark(code: string): CanvasTexture {
   context.arc(x, y, MARK.dot, 0, 2 * Math.PI);
   context.fill();
 
-  context.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  context.font = "600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  const width = context.measureText(code).width + 12;
+  const width = context.measureText(code).width + 14;
   context.fillStyle = COLORS.chip;
   context.beginPath();
-  context.roundRect(x - width / 2, y + 10, width, 18, 4);
+  context.roundRect(x - width / 2, y + 12, width, 21, 4);
   context.fill();
   context.fillStyle = COLORS.ink;
-  context.fillText(code, x, y + 19.5);
+  context.fillText(code, x, y + 23);
 
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -112,7 +156,14 @@ function drawMark(code: string): CanvasTexture {
 
 function createMark() {
   // The Earth would cut through it near the edge. It hides itself once it is behind.
-  const material = new SpriteMaterial({ depthTest: false, depthWrite: false, sizeAttenuation: false });
+  const material = new SpriteMaterial({
+    // Empty until there is an airport. Without one, its shader would be another.
+    map: new Texture(),
+    depthTest: false,
+    depthWrite: false,
+    sizeAttenuation: false,
+    toneMapped: false,
+  });
   const sprite = new Sprite(material);
   sprite.renderOrder = 2;
   sprite.visible = false;
@@ -144,19 +195,29 @@ function createMark() {
 }
 
 /**
- * The way of the selected flight. Solid where we have seen it, dotted for the shortest way where we haven't:
- * from the origin to where we first saw it, and from where it is now to the destination. If the flight has
- * stops, the legs before and after this one are dotted too, but fainter.
+ * The way of the selected flight. Solid for what it has flown: where we have seen it, and the shortest way from
+ * its origin to where we first did. Dashed for the shortest way from here to its destination. If the flight has
+ * stops, the legs before and after this one are drawn the same way, but fainter.
  */
 export function createRoute() {
-  const flown = createLine(COLORS.flown);
-  const [before, ahead] = [createLine(COLORS.airport, LEG), createLine(COLORS.airport, LEG)];
-  const [earlier, later] = [createLine(COLORS.airport, OTHER_LEG), createLine(COLORS.airport, OTHER_LEG)];
-  const lines = [earlier, later, before, ahead, flown];
-  const marks: ReturnType<typeof createMark>[] = [];
-  const group = new Group().add(...lines.map(({ line }) => line));
+  const [flown, ahead] = [createLine(), createLine({ dashed: true })];
+  const [earlier, later] = [createLine(OTHER_LEG), createLine({ dashed: true, ...OTHER_LEG })];
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const lines = [earlier, later, flown, ahead];
+  const marks = [createMark(), createMark()];
+  const group = new Group().add(...lines.map(({ line }) => line), ...marks.map(({ sprite }) => sprite));
   let route: Route | null = null;
   let drawnAt = Number.NEGATIVE_INFINITY;
+
+  function draw({ from, to, path }: Route, here: Point) {
+    const seen = [...path.map(([latitude, longitude]) => pointAt({ latitude, longitude })), here];
+    const first = seen[0] ?? here;
+    const origin = from && pointAt(from);
+    const unseen = origin !== null && kilometresBetween(origin, first) > AT_THE_AIRPORT_KM;
+    flown.draw(waysBetween(unseen ? [origin, ...seen] : seen));
+    // From its far end, or all dashes would move along with the aircraft.
+    ahead.draw(to ? shortestWay(pointAt(to), here) : []);
+  }
 
   return {
     group,
@@ -181,22 +242,24 @@ export function createRoute() {
       later.draw(waysBetween(rest.after.map(pointAt)));
     },
 
-    /** `here` is where the aircraft is now, if it is still there. `now` in Unix seconds. */
-    update(here: Point | null, camera: PerspectiveCamera, viewHeight: number, now: number) {
+    /**
+     * `here` is where the aircraft is now, if it is still there. `now` in Unix seconds. Returns true if the next
+     * frame will be different.
+     */
+    update(here: Point | null, camera: PerspectiveCamera, viewHeight: number, now: number): boolean {
       group.visible = route !== null && here !== null;
-      if (!route || !here) return;
+      if (!route || !here) return false;
       for (const mark of marks) mark.update(camera, viewHeight);
-      if (now - drawnAt < REDRAW_SECONDS) return;
-      drawnAt = now;
-
-      const seen = [...route.path.map(([latitude, longitude]) => pointAt({ latitude, longitude })), here];
-      const first = seen[0] ?? here;
-      const origin = route.from && pointAt(route.from);
-      const unseen = origin !== null && kilometresBetween(origin, first) > AT_THE_AIRPORT_KM;
-      before.draw(unseen ? shortestWay(origin, first) : []);
-      flown.draw(waysBetween(seen));
-      // From its far end, or all dots would move along with the aircraft.
-      ahead.draw(route.to ? shortestWay(pointAt(route.to), here) : []);
+      if (now - drawnAt >= REDRAW_SECONDS) {
+        drawnAt = now;
+        draw(route, here);
+      }
+      const height = camera.position.length() - EARTH_RADIUS;
+      const unitsPerPixel = (2 * height * Math.tan((camera.fov * Math.PI) / 360)) / viewHeight;
+      const light = ((performance.now() / 1_000) % LIGHT.everySeconds) / LIGHT.travelSeconds;
+      ahead.update(unitsPerPixel, still.matches || light > 1 ? null : light);
+      later.update(unitsPerPixel, null);
+      return ahead.line.visible && !still.matches;
     },
 
     dispose() {

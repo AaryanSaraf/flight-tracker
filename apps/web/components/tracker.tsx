@@ -10,7 +10,9 @@ import { restOfRoute } from "@/lib/rest-of-route";
 import type { Filter } from "@/lib/search";
 import { FeedStatus } from "./feed-status";
 import { FlightPanel } from "./flight-panel";
+import type { Target } from "./globe/camera";
 import { GlobeView } from "./globe-view";
+import { ThemeToggle } from "./theme-toggle";
 import { useAircraftDetails } from "./use-aircraft-details";
 
 /** Keeps the chosen aircraft in the address bar, so a reload or a shared link shows the same one. */
@@ -47,7 +49,7 @@ export function Tracker() {
   const [filter, setFilter] = useState<Filter | null>(null);
   const [typed, setTyped] = useState("");
   const [middle, setMiddle] = useState<Point>(OPENING);
-  const [target, setTarget] = useState<{ point: Point } | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
 
   // It took off after the book was made.
   const isNew =
@@ -58,21 +60,31 @@ export function Tracker() {
     indexOfAddress(latest.snapshot.columns.address, selected) >= 0;
   useEffect(() => books.keepFresh(typed !== "" || filter !== null || isNew), [books, typed, filter, isNew]);
 
-  const select = useCallback((address: number | null) => {
-    setSelected(address);
-    setTyped("");
-    link(address);
-  }, []);
-
-  /** Selects it and turns the globe to it, for those who chose it anywhere but on the globe. */
-  const choose = useCallback(
+  /** Turns the globe until a flight and its route are in view. */
+  const lookAt = useCallback(
     (address: number) => {
-      select(address);
       const snapshot = feed.state().latest?.snapshot;
       const index = snapshot ? indexOfAddress(snapshot.columns.address, address) : -1;
-      if (snapshot && index >= 0) setTarget({ point: pointAt(aircraftAt(snapshot, index)) });
+      if (!snapshot || index < 0) return;
+      const { book } = books.state();
+      const named = book ? indexOfAddress(book.addresses, address) : -1;
+      const { from, to } = book && named >= 0 ? flightAt(book, named) : { from: null, to: null };
+      setTarget({
+        flight: pointAt(aircraftAt(snapshot, index)),
+        ends: from && to && [pointAt(from), pointAt(to)],
+      });
     },
-    [feed, select],
+    [feed, books],
+  );
+
+  const select = useCallback(
+    (address: number | null) => {
+      setSelected(address);
+      setTyped("");
+      link(address);
+      if (address !== null) lookAt(address);
+    },
+    [lookAt],
   );
 
   useEffect(() => {
@@ -81,10 +93,10 @@ export function Tracker() {
     const unsubscribe = feed.subscribe(() => {
       if (!feed.state().latest) return;
       unsubscribe();
-      choose(address);
+      select(address);
     });
     return () => void unsubscribe();
-  }, [feed, choose]);
+  }, [feed, select]);
 
   const flight = useMemo((): Flight | null => {
     if (selected === null) return null;
@@ -92,6 +104,11 @@ export function Tracker() {
     if (book && index >= 0) return flightAt(book, index);
     return { address: selected, callsign: "", airline: null, flightNumber: null, from: null, to: null };
   }, [book, selected]);
+  // It was chosen before we knew its route, so now there is more to look at.
+  const routeIsNew = target !== null && "flight" in target && !target.ends && !!flight?.from && !!flight.to;
+  useEffect(() => {
+    if (routeIsNew && selected !== null) lookAt(selected);
+  }, [routeIsNew, lookAt, selected]);
   const details = useAircraftDetails(selected, latest?.live.version);
   const route = useMemo(
     () =>
@@ -108,7 +125,10 @@ export function Tracker() {
     <div className="grid h-dvh grid-rows-[auto_1fr]">
       <header className="flex flex-wrap items-baseline justify-between gap-x-6 px-8 py-5">
         <h1 className="text-xl font-medium tracking-tight">Flight tracker</h1>
-        <FeedStatus feed={feed} />
+        <div className="flex items-center gap-x-4">
+          <FeedStatus feed={feed} />
+          <ThemeToggle />
+        </div>
       </header>
       <main className="grid min-h-0 grid-rows-[1fr_1fr] md:grid-cols-[26rem_1fr] md:grid-rows-1">
         <FlightPanel
@@ -128,7 +148,7 @@ export function Tracker() {
           flight={flight}
           details={details}
           middle={middle}
-          onChoose={choose}
+          onChoose={select}
           onClose={() => select(null)}
         />
         <div className="min-h-0 min-w-0 max-md:order-first">
@@ -136,7 +156,6 @@ export function Tracker() {
             feed={feed}
             choice={{ book, filter, selected, route, onSelect: select }}
             target={target}
-            busy={selected !== null || filter !== null || typed !== ""}
             onMiddleChange={setMiddle}
           />
         </div>

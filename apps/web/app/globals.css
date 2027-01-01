@@ -1,22 +1,44 @@
 @import "tailwindcss";
 
-/* shadcn/ui's stone palette, limited to what its components here use. The background is the reference's. */
+/* Follows the device, unless the visitor chose a theme here. */
+@custom-variant dark {
+  &:where([data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
+/* shadcn/ui's stone palette, limited to what its components here use. The light background is the reference's.
+   The dark one leans to green, like the ocean of the globe, and is darker so that the globe stands out. */
 :root {
-  --background: #f6f4ef;
-  --foreground: oklch(0.147 0.004 49.25);
-  --card: #fbfaf7;
-  --card-foreground: oklch(0.147 0.004 49.25);
-  --popover: #fbfaf7;
-  --popover-foreground: oklch(0.147 0.004 49.25);
-  --muted: oklch(0.97 0.001 106.424);
-  --muted-foreground: oklch(0.444 0.011 73.639);
-  --accent: oklch(0.923 0.003 48.717);
-  --accent-foreground: oklch(0.216 0.006 56.043);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.923 0.003 48.717);
-  --input: oklch(0.869 0.005 56.366);
-  --route: #b4603f;
-  --ring: oklch(0.709 0.01 56.259);
+  color-scheme: light dark;
+  --background: light-dark(#f6f4ef, #080b0b);
+  --foreground: light-dark(oklch(0.147 0.004 49.25), #edebe5);
+  --card: light-dark(#fbfaf7, #121716);
+  --card-foreground: var(--foreground);
+  --popover: light-dark(#fbfaf7, #1a2120);
+  --popover-foreground: var(--foreground);
+  --muted: light-dark(oklch(0.97 0.001 106.424), #1d2523);
+  --muted-foreground: light-dark(oklch(0.444 0.011 73.639), #a5ada8);
+  --accent: light-dark(oklch(0.923 0.003 48.717), #28312f);
+  --accent-foreground: light-dark(oklch(0.216 0.006 56.043), #edebe5);
+  --destructive: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+  --border: light-dark(oklch(0.923 0.003 48.717), #262f2d);
+  --input: light-dark(oklch(0.869 0.005 56.366), #36413e);
+  /* The route on the globe is #ffc145, which is too light for a light card. */
+  --route: light-dark(#b4603f, #ffc145);
+  --ring: light-dark(oklch(0.709 0.01 56.259), #7d8783);
+
+  &[data-theme="light"] {
+    color-scheme: light;
+  }
+  &[data-theme="dark"] {
+    color-scheme: dark;
+  }
 }
 
 @theme inline {

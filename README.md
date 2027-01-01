@@ -27,7 +27,7 @@ Stop it with Ctrl+C, and the database with `pnpm db:down`. What it stored stays.
 3. In `.env`, set `POSITION_PROVIDER=opensky`, `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
 4. Run `pnpm dev` again.
 
-The first start downloads about 15 MB of airlines, airports, routes and aircraft types. Search works once that is done, after about half a minute. OpenSky gives 4,000 credits a day and each update costs 4. The API spreads them over the day, and stops asking when nobody has the page open.
+The first start downloads about 15 MB of airlines, airports, routes and aircraft types. Search works once that is done, after about half a minute. From then on only flights with a known route are shown, which is about two in three. OpenSky gives 4,000 credits a day and each update costs 4. The API spreads them over the day, and stops asking when nobody has the page open.
 
 ### If something is wrong
 

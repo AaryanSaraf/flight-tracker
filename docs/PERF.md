@@ -13,7 +13,7 @@ An optimisation stays only if it has a before and an after here. Measured on the
 | Frame while dragging, 95% | 4.8 ms | **5.2 ms** | 16.7 ms |
 | Frame while turning, 95% | does not turn | **5.3 ms** | 16.7 ms |
 | Draw calls per frame | 170 | **4** | |
-| Frames drawn each second when left alone | every one | **1 to 2** | |
+| Frames drawn each second when not turning | every one | **1 to 2** | |
 | Longest block when 10,000 new positions arrive | | **none over 50 ms** | 50 ms |
 
 What each change did:
@@ -27,7 +27,20 @@ What each change did:
 | Skipping aircraft behind the Earth, in the shader | 3.7 ms a frame, 5.1 at 95% | 3.7 ms, 5.0 | **Taken out** |
 | Building the scene one step after the canvas | 57 ms block | 56 ms | **Taken out** |
 
-Also checked: the globe turns 2.0° a second at 60 and at 750 frames a second, and starts again 10.4 to 10.6 seconds after it is let go. Six updates of 10,000 aircraft left the number of GPU buffers unchanged.
+Also checked: the globe turns 2.0° a second at 60 and at 750 frames a second, and started again 10.4 to 10.6 seconds after it was let go. That pause is 1 second now. Six updates of 10,000 aircraft left the number of GPU buffers unchanged.
+
+**Since then** the aircraft are larger, the globe always turns unless a flight is selected, and there is a dark theme. Measured again on 2027-01-02:
+
+| | |
+| --- | --- |
+| Page download | 462 KB |
+| Longest block while loading | none over 50 ms |
+| Frame while dragging, 95% | 7.2 to 10.3 ms in three runs |
+| Frame while turning, 95% | 5.4 to 8.3 ms |
+| On the GPU, 95% | 6.0 to 7.6 ms |
+| Draw calls per frame | 4 |
+
+**A real first visit is slower than this.** The graphics driver keeps compiled shaders, even for a new browser. With shaders it had never seen, loading blocked the page for 162 to 207 ms in six visits. It was like that before these changes too, and is still to be shortened.
 
 Without a graphics chip, Chrome draws on the processor. The M1 then manages 7 frames a second with no
 aircraft, 4.7 with 5,000 and 4 with 10,000, so most of that time goes on the globe and not on the aircraft.
@@ -94,7 +107,10 @@ The page download grew from 517 to 557 KB: the search list, the icons and the th
 
 | Change | Before | After | |
 | --- | --- | --- | --- |
-| Preparing the route's shaders before a flight is chosen | 26 to 35 ms for the first flight | 15 to 21 ms, but a new block of 55 ms while loading | **Taken out** |
+| Preparing the route's shaders while loading | 26 to 35 ms for the first flight | 15 to 21 ms, but a new block of 51 to 55 ms while loading | **Taken out** |
+| Preparing them once the page is at rest | 225 to 311 ms for the first flight | none over 50 ms, and loading stays the same | Kept |
+
+The last row was measured with shaders the graphics driver had never seen, 6 visits each, with and without in turns. The row above it was not, which is why the gain looked small. One run of `pnpm perf` had shown a block of 477 ms here, and repeating it showed none, because by then the driver knew them.
 
 **Two ways this measurement was wrong at first.** Without the screen's limit on frames, the first flight chosen blocked the page for 305 ms, because its shader waited behind everything in the GPU's queue. And when the testing tool clicked from outside, working out where to click took 50 ms of its own. So this test runs at the screen's pace and clicks from inside the page.
 

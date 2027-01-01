@@ -1,5 +1,8 @@
 import { type Airport, aircraftAt, readSnapshot } from "@flight-tracker/contracts";
 import { expect, type Page, test } from "@playwright/test";
+import { PerspectiveCamera, Vector3 } from "three";
+import { frameFlight } from "../lib/frame-flight.ts";
+import { pointAt } from "../lib/great-circle.ts";
 import { findAircraft, type Sky, serve, zoomIn } from "./support.ts";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -36,8 +39,8 @@ const SKY: Sky = {
 const card = (page: Page, title: string) => page.getByRole("region", { name: `Flight ${title}` });
 const searchBox = (page: Page) => page.getByRole("combobox", { name: "Search" });
 
-async function open(page: Page, path = "/") {
-  await serve(page, 0, SKY);
+async function open(page: Page, path = "/", sky = SKY) {
+  await serve(page, 0, sky);
   await page.goto(path);
   await expect(page.getByRole("listitem")).toHaveCount(3);
   await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
@@ -77,8 +80,29 @@ test("a click on an aircraft opens its card, and a drag that ends on one doesn't
   await expect(flight).toHaveCount(0);
 });
 
+test("the others step back for a chosen flight, and a click on the ocean lets go of it", async ({ page }) => {
+  // One without a route or a path, so that the aircraft are all there is to count.
+  await open(page, "/", { aircraft: SKY.aircraft, flights: SKY.flights ?? {} });
+  const all = (await findAircraft(page)).count;
+  await page.getByRole("button", { name: /N123AB/ }).click();
+  await expect(card(page, "N123AB")).toBeVisible();
+  const [x, y] = await middleOf(page);
+  // It is in the middle and close now, so the other two are to its right.
+  await expect.poll(async () => Math.abs((await findAircraft(page)).right)).toBeLessThan(2);
+
+  await page.mouse.click(x - 200, y);
+  await expect(page.getByRole("region", { name: /^Flight / })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(async () => (await findAircraft(page)).right, "all three again").toBeGreaterThan(20);
+  expect(Math.abs((await findAircraft(page)).count / all - 1), "from as far away as before").toBeLessThan(
+    0.1,
+  );
+});
+
 test("everything works with the keyboard alone, and typing sends no requests", async ({ page }) => {
   await open(page);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Use dark theme" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(searchBox(page)).toBeFocused();
 
@@ -133,20 +157,26 @@ test("an aircraft that is no longer there says so", async ({ page }) => {
   await expect(card(page, "FFFFFF")).toContainText("no longer in the picture");
 });
 
-/** How light each pixel is, from 0 to 255, going up from the middle of the globe and a little to both sides. */
-async function lightAbove(page: Page, from: number, to: number, across = 0) {
+/**
+ * How much red or blue there is in each pixel, from 0 to 255, going up from the middle of the globe and a
+ * little to both sides. The route is yellow, so it has hardly any blue.
+ */
+async function lightAbove(page: Page, from: number, to: number, across = 0, colour: "red" | "blue" = "red") {
   const [x, y] = await middleOf(page);
   const clip = { x: Math.round(x + across) - 2, y: Math.round(y) - to, width: 4, height: to - from };
   const png = (await page.screenshot({ clip })).toString("base64");
-  return page.evaluate(async (data) => {
+  const read = async ([data = "", channel = 0]: [string, number]) => {
     const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
     const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
     context?.drawImage(image, 0, 0);
     const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
     return Array.from({ length: image.height }, (_, row) =>
-      Math.max(...Array.from({ length: image.width }, (_, i) => pixels[4 * (row * image.width + i)] ?? 0)),
+      Math.max(
+        ...Array.from({ length: image.width }, (_, i) => pixels[4 * (row * image.width + i) + channel] ?? 0),
+      ),
     );
-  }, png);
+  };
+  return page.evaluate(read, [png, colour === "red" ? 0 : 2] as [string, number]);
 }
 
 test.describe("with a stopover, in the middle of the Atlantic", () => {
@@ -162,14 +192,18 @@ test.describe("with a stopover, in the middle of the Atlantic", () => {
     flights: { airports: [south, north], from: [0], to: [1] },
     details: { stops },
   });
-  /** Pixels from the middle of the globe to an airport 25° west of it. */
-  const toTheWest = async (page: Page) => {
-    const height = (await page.locator("canvas").boundingBox())?.height ?? 0;
-    const turn = (25 * Math.PI) / 180;
-    const level = Math.cos((MIDDLE * Math.PI) / 180);
-    const closer = 1 - level ** 2 * (1 - Math.cos(turn));
-    const unitsAway = 265 - 100.4 * closer;
-    return (-100.4 * level * Math.sin(turn) * height) / (2 * unitsAway * Math.tan((25 * Math.PI) / 180));
+  /** Pixels from the middle of the globe to the third airport, once the camera has found the route. */
+  const toTheThird = async (page: Page) => {
+    const { width, height } = (await page.locator("canvas").boundingBox()) ?? { width: 0, height: 0 };
+    const here = pointAt({ latitude: MIDDLE, longitude: west });
+    const view = { fovDegrees: 50, aspect: width / height };
+    const { above, distance } = frameFlight(here, [pointAt(south), pointAt(north)], view);
+    const camera = new PerspectiveCamera(view.fovDegrees, view.aspect, 0.01, 10);
+    camera.position.set(...above).multiplyScalar(distance);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const place = new Vector3(...pointAt(beyond)).multiplyScalar(1.004).project(camera);
+    return { across: (place.x * width) / 2, up: (place.y * height) / 2 };
   };
   const openFlight = async (page: Page, stops: Airport[]) => {
     await serve(page, 0, sky(stops));
@@ -180,19 +214,36 @@ test.describe("with a stopover, in the middle of the Atlantic", () => {
     await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
   };
 
-  test("the route is dotted, close up too", async ({ page }) => {
+  test("the route is solid behind the aircraft and dashed ahead of it, close up too", async ({ page }) => {
     await openFlight(page, [south, north]);
-    const dots = async () => {
-      const light = await lightAbove(page, 35, 125);
+    const dashes = async () => {
+      const light = await lightAbove(page, 35, 155);
       return light.filter((one, i) => one > 120 && (light[i - 1] ?? 0) <= 120).length;
     };
-    // One every 6 to 12 pixels.
-    await expect.poll(dots).toBeGreaterThanOrEqual(7);
-    expect(await dots()).toBeLessThanOrEqual(15);
+    // One every 20 to 40 pixels.
+    const expectDashes = async () => {
+      await expect.poll(dashes).toBeGreaterThanOrEqual(3);
+      expect(await dashes()).toBeLessThanOrEqual(7);
+      expect(Math.min(...(await lightAbove(page, -200, -100)))).toBeGreaterThan(120);
+    };
+    await expectDashes();
     await zoomIn(page);
     await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(100);
-    await expect.poll(dots).toBeGreaterThanOrEqual(7);
-    expect(await dots()).toBeLessThanOrEqual(15);
+    await expectDashes();
+  });
+
+  test.describe("for those who don't mind motion", () => {
+    test.use({ contextOptions: { reducedMotion: "no-preference" } });
+    test("a light runs to the destination, again and again", async ({ page }) => {
+      await serve(page, 0, sky([south, north]));
+      await page.goto("/");
+      await page.getByRole("listitem").getByRole("button").click();
+      await page.waitForTimeout(1_500);
+      // White has blue in it, and the route hasn't.
+      const isLit = async () => Math.max(...(await lightAbove(page, 60, 160, 0, "blue"))) > 180;
+      for (const lit of [true, false, true])
+        await expect.poll(isLit, { intervals: [50], timeout: 15_000 }).toBe(lit);
+    });
   });
 
   test("the card names it, and the globe shows it", async ({ page }) => {
@@ -211,7 +262,8 @@ test.describe("with a stopover, in the middle of the Atlantic", () => {
 
   /** The pixels where the third airport is. */
   async function markOf(page: Page) {
-    return lightAbove(page, -20, 40, await toTheWest(page));
+    const { across, up } = await toTheThird(page);
+    return lightAbove(page, Math.round(up) - 20, Math.round(up) + 20, across);
   }
 });
 
@@ -239,14 +291,14 @@ test("when nothing matches, the box says what else to try", async ({ page }) => 
 });
 
 test("a link to an aircraft opens its card, and turns the globe to it", async ({ page }) => {
-  await open(page, "/?aircraft=000002");
-  await expect(card(page, "VLG400A")).toBeVisible();
+  await open(page, "/?aircraft=000003");
+  await expect(card(page, "N123AB")).toBeVisible();
   const [x, y] = await middleOf(page);
-  await card(page, "VLG400A").getByRole("button", { name: "Close" }).click();
+  await card(page, "N123AB").getByRole("button", { name: "Close" }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.mouse.click(x, y);
-  await expect(card(page, "VLG400A"), "it is in the middle now").toBeVisible();
-  await expect(page).toHaveURL(/aircraft=000002/);
+  await expect(card(page, "N123AB"), "it is in the middle now").toBeVisible();
+  await expect(page).toHaveURL(/aircraft=000003/);
 });
 
 test("without the list of flights, the globe works and the search says what is wrong", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { findAircraft, hold, serve, zoomIn } from "./support.ts";
 
 test.describe("with one aircraft, and the globe still", () => {
@@ -113,52 +113,67 @@ test.describe("looking closer", () => {
   });
 });
 
-test("the globe turns by itself, stops when touched, and turns again when asked to", async ({ page }) => {
-  // One aircraft over the equator shows which way the globe is facing.
-  await serve(page, 0, { aircraft: [{ latitude: 30, longitude: -40 }] });
-  await page.goto("/");
-  const aircraftAt = async () => (await findAircraft(page)).right;
-  const movedIn = async (ms: number) => {
-    const before = await aircraftAt();
-    await page.waitForTimeout(ms);
-    return (await aircraftAt()) - before;
-  };
-
-  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
-  // 4° a second at the normal speed, eastwards like the Earth.
-  expect(await movedIn(2_000)).toBeGreaterThan(5);
-
-  await page.locator("canvas").click({ position: { x: 300, y: 300 } });
-  await page.waitForTimeout(500);
-  expect(Math.abs(await movedIn(1_500))).toBeLessThan(0.5);
-
-  // At this speed, the aircraft could be out of sight before a slow machine has taken a picture.
-  const before = await aircraftAt();
-  await page.getByRole("radio", { name: "fast" }).click();
-  await page.waitForTimeout(1_500);
-  await page.getByRole("radio", { name: "off" }).click();
-  await page.waitForTimeout(200);
-  expect((await aircraftAt()) - before).toBeGreaterThan(5);
-  expect(Math.abs(await movedIn(1_000))).toBeLessThan(0.5);
-});
-
-test("the globe stands still while someone searches, and doesn't leave as soon as they stop", async ({
-  page,
-}) => {
-  await serve(page, 0, { aircraft: [{ latitude: 30, longitude: -40 }] });
-  await page.goto("/");
-  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
-  const movedIn = async (ms: number) => {
+test.describe("the turning globe", () => {
+  // Where the aircraft is shows which way the globe is facing.
+  const west = { latitude: 30, longitude: -40 };
+  const movedIn = async (page: Page, ms: number) => {
     const before = (await findAircraft(page)).right;
     await page.waitForTimeout(ms);
-    return Math.abs((await findAircraft(page)).right - before);
+    return (await findAircraft(page)).right - before;
   };
-  await page.getByRole("combobox", { name: "Search" }).fill("TEST");
-  await page.waitForTimeout(300);
-  expect(await movedIn(1_000)).toBeLessThan(0.5);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
-  expect(await movedIn(2_000)).toBeLessThan(0.5);
+  const speed = (page: Page, name: string) => page.getByRole("radio", { name });
+  const open = async (page: Page) => {
+    await serve(page, 0, { aircraft: [west] });
+    await page.goto("/");
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+  };
+
+  test("turns by itself, stands still while held, and goes on when let go", async ({ page }) => {
+    await open(page);
+    // 4° a second at the normal speed, eastwards like the Earth.
+    await expect(speed(page, "normal")).toBeChecked();
+    expect(await movedIn(page, 1_500)).toBeGreaterThan(5);
+
+    await page.mouse.move(600, 300);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    expect(Math.abs(await movedIn(page, 1_000))).toBeLessThan(0.5);
+    await page.mouse.up();
+    await page.waitForTimeout(1_500);
+    expect(await movedIn(page, 1_000)).toBeGreaterThan(5);
+
+    await speed(page, "off").click();
+    await page.waitForTimeout(300);
+    expect(Math.abs(await movedIn(page, 1_000))).toBeLessThan(0.5);
+  });
+
+  test("goes on while someone searches", async ({ page }) => {
+    await open(page);
+    await page.getByRole("combobox", { name: "Search" }).fill("TEST");
+    await page.waitForTimeout(300);
+    expect(await movedIn(page, 1_500)).toBeGreaterThan(5);
+  });
+
+  test("stops for a chosen flight, unless the visitor has picked a speed", async ({ page }) => {
+    await open(page);
+    const choose = () => page.getByRole("listitem").getByRole("button").click();
+    const close = () => page.getByRole("button", { name: "Close" }).click();
+    await choose();
+    await expect(speed(page, "off")).toBeChecked();
+    // Until the camera has arrived.
+    await page.waitForTimeout(2_000);
+    expect(Math.abs(await movedIn(page, 1_000))).toBeLessThan(0.5);
+    await close();
+    await expect(speed(page, "normal")).toBeChecked();
+    await page.waitForTimeout(1_500);
+    expect(await movedIn(page, 1_000)).toBeGreaterThan(5);
+
+    await speed(page, "fast").click();
+    await choose();
+    await expect(speed(page, "fast")).toBeChecked();
+    await close();
+    await expect(speed(page, "fast")).toBeChecked();
+  });
 });
 
 test("without WebGL, the rest of the page still works", async ({ page }) => {
