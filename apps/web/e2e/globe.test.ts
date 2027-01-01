@@ -1,16 +1,23 @@
 import { encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
 import { expect, type Page, test } from "@playwright/test";
 
-/** Finds the aircraft-coloured pixels: how many, and where their middle is from the middle of the canvas. */
+/**
+ * Finds the aircraft-coloured pixels: how many, and where their middle is from the middle of the canvas.
+ * Also counts the dark pixels, which are the Earth.
+ */
 async function findAircraft(page: Page) {
-  const png = (await page.locator("canvas").screenshot()).toString("base64");
+  // Linux smooths text with coloured edges, some of them orange, so the control over the globe is covered.
+  const control = page.getByText("Spin", { exact: true }).locator("..");
+  const shot = await page.locator("canvas").screenshot({ mask: [control], maskColor: "white" });
+  const png = shot.toString("base64");
   return page.evaluate(async (data) => {
     const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
     const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
     context?.drawImage(image, 0, 0);
     const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
-    let [weight, x, y, count] = [0, 0, 0, 0];
+    let [weight, x, y, count, earth] = [0, 0, 0, 0, 0];
     for (let i = 0; i < pixels.length; i += 4) {
+      if ((pixels[i] ?? 255) < 100) earth++;
       // Aircraft are the only orange thing. Their edges are mixed with the ocean, so they count for less.
       const orange = (pixels[i] ?? 0) - (pixels[i + 2] ?? 0);
       if (orange < 20) continue;
@@ -19,7 +26,12 @@ async function findAircraft(page: Page) {
       x += orange * ((i / 4) % image.width);
       y += orange * Math.floor(i / 4 / image.width);
     }
-    return { count, right: x / weight - (image.width - 1) / 2, down: y / weight - (image.height - 1) / 2 };
+    return {
+      count,
+      earth,
+      right: x / weight - (image.width - 1) / 2,
+      down: y / weight - (image.height - 1) / 2,
+    };
   }, png);
 }
 
@@ -82,6 +94,7 @@ test.describe("with one aircraft, and the globe still", () => {
     await serve(page, 0, { latitude: -latitude, longitude: 180 });
     await page.goto("/");
     await expect(page.getByText("1 simulated aircraft")).toBeVisible();
+    await expect.poll(async () => (await findAircraft(page)).earth).toBeGreaterThan(100_000);
     await page.waitForTimeout(1_000);
     expect((await findAircraft(page)).count).toBe(0);
   });
@@ -125,4 +138,14 @@ test("the keyboard turns and zooms the globe", async ({ page }) => {
   const { count } = await findAircraft(page);
   for (let i = 0; i < 15; i++) await globe.press("+");
   await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(count * 2);
+});
+
+test("without WebGL, the rest of the page still works", async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await serve(page, 0, {});
+  await page.goto("/");
+  await expect(page.getByText("The globe couldn’t load.")).toBeVisible();
+  await expect(page.getByText("1 simulated aircraft")).toBeVisible();
 });

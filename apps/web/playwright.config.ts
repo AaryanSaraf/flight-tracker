@@ -8,6 +8,8 @@ const WEB = "http://127.0.0.1:3100";
 // Uses the installed Chrome, so there is no browser to download. Needs `pnpm db:up`.
 export default defineConfig({
   testDir: "e2e",
+  // GitHub's machines have no graphics chip, and take seconds to draw what takes milliseconds elsewhere.
+  ...(process.env.CI && { workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }),
   use: {
     baseURL: WEB,
     channel: "chrome",

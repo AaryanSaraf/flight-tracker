@@ -64,8 +64,9 @@ const GLOW = {
   uniforms: { color: { value: new Color(COLORS.glow) }, earthRadius: { value: EARTH_RADIUS } },
   vertexShader: /* glsl */ `
     uniform float earthRadius;
-    varying vec3 facing;
-    varying vec3 fromCamera;
+    // Centroid: never read from outside the glow, which left specks along its edge.
+    centroid varying vec3 facing;
+    centroid varying vec3 fromCamera;
     varying float pastEdge;
 
     void main() {
@@ -77,8 +78,8 @@ const GLOW = {
     }`,
   fragmentShader: /* glsl */ `
     uniform vec3 color;
-    varying vec3 facing;
-    varying vec3 fromCamera;
+    centroid varying vec3 facing;
+    centroid varying vec3 fromCamera;
     varying float pastEdge;
 
     void main() {
