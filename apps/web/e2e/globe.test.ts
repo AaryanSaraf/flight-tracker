@@ -151,6 +151,25 @@ test("the globe turns by itself, stops when touched, and turns again when asked 
   expect(Math.abs(await movedIn(1_000))).toBeLessThan(0.5);
 });
 
+test("the globe stands still while someone searches, and doesn't leave as soon as they stop", async ({
+  page,
+}) => {
+  await serve(page, 0, { aircraft: [{ latitude: 30, longitude: -40 }] });
+  await page.goto("/");
+  await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+  const movedIn = async (ms: number) => {
+    const before = (await findAircraft(page)).right;
+    await page.waitForTimeout(ms);
+    return Math.abs((await findAircraft(page)).right - before);
+  };
+  await page.getByRole("combobox", { name: "Search" }).fill("TEST");
+  await page.waitForTimeout(300);
+  expect(await movedIn(1_000)).toBeLessThan(0.5);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  expect(await movedIn(2_000)).toBeLessThan(0.5);
+});
+
 test("without WebGL, the rest of the page still works", async ({ page }) => {
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null;

@@ -22,6 +22,14 @@ export function Spin({ speed, busy, lastInput }: { speed: SpinSpeed; busy: boole
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new speed has to be drawn
   useEffect(() => invalidate(), [speed, busy, invalidate]);
 
+  // Closing a flight or clearing the search is input too, so the globe waits as long as after any other.
+  useEffect(() => {
+    if (!busy) return;
+    return () => {
+      lastInput.current = performance.now();
+    };
+  }, [busy, lastInput]);
+
   useFrame(({ camera }, sinceLastFrame) => {
     const distance = camera.position.length();
     openingDistance.current ||= distance;
