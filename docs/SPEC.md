@@ -31,7 +31,7 @@ Typing shows matches in three groups: flights, airlines and airports.
 
 ### The turning globe
 
-- It turns on arrival, about once every 3 minutes at normal speed. One turn takes 6 minutes at slow and 1 at fast.
+- It turns on arrival, about once every 90 seconds at normal speed. One turn takes 3 minutes at slow and 30 seconds at fast.
 - A control offers off, slow, normal and fast. It changes the globe's turning, never the aircraft.
 - Any drag, zoom, click, arrow or zoom key on the globe or use of search stops it at once, and the globe follows the visitor.
 - It starts again 10 seconds after the last input, but not while an aircraft is selected, a search is active, or the view is zoomed in closer than the opening view.

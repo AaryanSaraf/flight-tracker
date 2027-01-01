@@ -126,7 +126,7 @@ test("the globe turns by itself, stops when touched, and turns again when asked 
   };
 
   await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
-  // 2° a second at the normal speed, eastwards like the Earth.
+  // 4° a second at the normal speed, eastwards like the Earth.
   expect(await movedIn(2_000)).toBeGreaterThan(5);
 
   await page.locator("canvas").click({ position: { x: 300, y: 300 } });
