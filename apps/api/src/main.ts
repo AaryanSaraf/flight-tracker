@@ -1,16 +1,57 @@
+import { createAirspace } from "./business/modules/airspace/index.ts";
 import { createFeed } from "./business/modules/feed/index.ts";
+import { createHistoryService } from "./business/service/history.ts";
+import { createLiveService } from "./business/service/live.ts";
 import { createStatusService } from "./business/service/status.ts";
-import { loadConfig } from "./config.ts";
+import { type Config, loadConfig } from "./config.ts";
 import { createServer } from "./controller/server.ts";
 import { createDatabase } from "./data/database.ts";
+import { createFeedStore } from "./data/feed-store.ts";
+import type { PositionProvider } from "./data/position-provider.ts";
+import { createAdsbLol } from "./data/providers/adsblol.ts";
+import { createOpenSky } from "./data/providers/opensky.ts";
+import { createSimulated } from "./data/providers/simulated.ts";
+
+function createProvider(config: Config): PositionProvider {
+  switch (config.POSITION_PROVIDER) {
+    case "simulated":
+      return createSimulated();
+    case "opensky":
+      return createOpenSky({
+        clientId: config.OPENSKY_CLIENT_ID,
+        clientSecret: config.OPENSKY_CLIENT_SECRET,
+      });
+    case "adsblol":
+      return createAdsbLol();
+  }
+}
 
 // The only file that knows every layer: it builds each part and hands it to the one above.
 const config = loadConfig(process.env);
 const database = createDatabase(config.DATABASE_URL);
-const feed = createFeed();
-const server = createServer({ status: createStatusService({ feed, database }) }, { logger: true });
+const provider = createProvider(config);
+const airspace = createAirspace();
+const history = createHistoryService({
+  source: provider.name,
+  airspace,
+  store: createFeedStore(database),
+  // Not the server's log: this can be needed before the server exists.
+  warn: (problem, message) => console.error(message, problem),
+});
+const feed = createFeed({
+  provider,
+  onPoll: (result) => void history.record(result),
+  memory: await history.restore(),
+});
+const server = createServer(
+  { status: createStatusService({ feed, database }), live: createLiveService({ feed, airspace }) },
+  { logger: true },
+);
 
-server.addHook("onClose", () => database.close());
+server.addHook("onClose", async () => {
+  feed.stop();
+  await database.close();
+});
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void server.close());
 }

@@ -1,10 +1,21 @@
 import { z } from "zod";
 
-const schema = z.object({
-  HOST: z.string().default("127.0.0.1"),
-  PORT: z.coerce.number().int().min(0).max(65535).default(4000),
-  DATABASE_URL: z.url().default("postgres://flight:flight@127.0.0.1:5439/flight_tracker"),
-});
+const schema = z
+  .object({
+    HOST: z.string().default("127.0.0.1"),
+    PORT: z.coerce.number().int().min(0).max(65535).default(4000),
+    DATABASE_URL: z.url().default("postgres://flight:flight@127.0.0.1:5439/flight_tracker"),
+    // Simulated unless asked otherwise, so a test or a forgotten terminal can't spend real credits.
+    POSITION_PROVIDER: z.enum(["simulated", "opensky", "adsblol"]).default("simulated"),
+    OPENSKY_CLIENT_ID: z.string().default(""),
+    OPENSKY_CLIENT_SECRET: z.string().default(""),
+  })
+  .superRefine((env, context) => {
+    if (env.POSITION_PROVIDER !== "opensky") return;
+    for (const name of ["OPENSKY_CLIENT_ID", "OPENSKY_CLIENT_SECRET"] as const) {
+      if (!env[name]) context.addIssue({ code: "custom", path: [name], message: "Needed to use OpenSky" });
+    }
+  });
 
 export type Config = z.infer<typeof schema>;
 

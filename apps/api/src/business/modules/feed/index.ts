@@ -1,25 +1,33 @@
+import type { PositionProvider } from "../../../data/position-provider.ts";
 import { pollDelaySeconds } from "./poll-delay.ts";
+import { createPoller, type Poller, type PollMemory, type PollResult } from "./poller.ts";
 
-/** OpenSky's documented limits for a standard account. A global snapshot costs 4 credits. */
-const OPENSKY = { creditsPerDay: 4_000, creditsPerPoll: 4, reservedCredits: 400, minSeconds: 5 };
+export type { PollMemory, PollResult } from "./poller.ts";
+
 const DAY = 86_400;
 
-export type Feed = {
+export type Feed = Poller & {
+  source: PositionProvider["name"];
   /** The pace the daily allowance can sustain around the clock. */
   sustainedPolling(): { creditsPerDay: number; creditsPerPoll: number; secondsBetweenPolls: number };
 };
 
-export function createFeed(): Feed {
+export function createFeed(options: {
+  provider: PositionProvider;
+  onPoll: (result: PollResult) => void;
+  memory?: PollMemory | undefined;
+}): Feed {
+  const { name, allowance } = options.provider;
   return {
+    ...createPoller(options),
+    source: name,
     sustainedPolling: () => ({
-      creditsPerDay: OPENSKY.creditsPerDay,
-      creditsPerPoll: OPENSKY.creditsPerPoll,
+      creditsPerDay: allowance.creditsPerDay,
+      creditsPerPoll: allowance.creditsPerPoll,
       secondsBetweenPolls: pollDelaySeconds({
-        creditsLeft: OPENSKY.creditsPerDay,
+        ...allowance,
+        creditsLeft: allowance.creditsPerDay,
         secondsUntilRefill: DAY,
-        creditsPerPoll: OPENSKY.creditsPerPoll,
-        reservedCredits: OPENSKY.reservedCredits,
-        minSeconds: OPENSKY.minSeconds,
       }),
     }),
   };

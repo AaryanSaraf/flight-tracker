@@ -1,0 +1,74 @@
+import { brotliCompressSync, constants } from "node:zlib";
+import { encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
+import type { Positions } from "../../../data/position-provider.ts";
+
+/**
+ * Some aircraft are reported with a position that is hours old. Past this age, working out where one is now
+ * is a guess, and it is also the oldest age the snapshot format can hold.
+ */
+const OLDEST_POSITION_SECONDS = 255;
+/** A viewer may ask for a version just after the next one appears, so a few stay available. */
+const VERSIONS_KEPT = 5;
+
+/** The world at one moment. Never changes once it exists, so anyone may cache it for ever. */
+export type Version = {
+  /** The observation time in Unix seconds. Unlike a counter, it can't be used twice after a restart. */
+  version: number;
+  observedAt: number;
+  /** Encoded once, for every viewer. */
+  world: Buffer<ArrayBuffer>;
+  worldBrotli: Buffer<ArrayBuffer>;
+  /** In the same order as the aircraft in `world`. */
+  callsigns: readonly string[];
+};
+
+export type Airspace = {
+  /** Makes a new version. Null if the picture isn't newer than the one we have. */
+  publish(positions: Positions): Version | null;
+  /** Brings back a version saved before a restart. Throws if it can't be read any more. */
+  restore(saved: { world: Uint8Array; callsigns: readonly string[] }): void;
+  current(): Version | null;
+  find(version: number): Version | null;
+};
+
+export function createAirspace(): Airspace {
+  let versions: Version[] = [];
+
+  function add(observedAt: number, world: Uint8Array<ArrayBuffer>, callsigns: readonly string[]): Version {
+    const added: Version = {
+      version: observedAt,
+      observedAt,
+      world: Buffer.from(world.buffer),
+      // Higher levels make it no smaller until the last, which takes 250 times as long. See docs/PERF.md.
+      worldBrotli: brotliCompressSync(world, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
+      callsigns,
+    };
+    versions = [added, ...versions].slice(0, VERSIONS_KEPT);
+    return added;
+  }
+
+  return {
+    publish({ observedAt, aircraft }) {
+      const newest = versions[0];
+      if (newest && observedAt <= newest.observedAt) return null;
+      const shown = aircraft
+        .filter((one) => one.positionAgeSeconds <= OLDEST_POSITION_SECONDS)
+        // A steady order, so the same aircraft stay neighbours from one version to the next.
+        .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1));
+      return add(
+        observedAt,
+        encodeSnapshot(observedAt, shown),
+        shown.map((one) => one.callsign),
+      );
+    },
+    restore({ world, callsigns }) {
+      const copy = Uint8Array.from(world);
+      const { observedAt, count } = readSnapshot(copy.buffer);
+      if (count !== callsigns.length)
+        throw new Error(`${count} aircraft can't have ${callsigns.length} callsigns`);
+      add(observedAt, copy, callsigns);
+    },
+    current: () => versions[0] ?? null,
+    find: (version) => versions.find((one) => one.version === version) ?? null,
+  };
+}

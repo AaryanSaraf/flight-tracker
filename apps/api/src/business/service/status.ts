@@ -4,7 +4,7 @@ import type { Feed } from "../modules/feed/index.ts";
 
 export type StatusService = { read(): Promise<Status> };
 
-export function createStatusService(deps: { feed: Feed; database: Database }): StatusService {
+export function createStatusService(deps: { feed: Feed; database: Pick<Database, "ping"> }): StatusService {
   return {
     async read() {
       return {
