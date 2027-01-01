@@ -89,15 +89,19 @@ async function invent(page: Page, updateSeconds: number) {
     });
   });
   await page.route("**/api/v1/snapshots/*/flights", (route) => route.fulfill({ json: table }));
-  await page.route("**/api/v1/aircraft/*", (route) =>
-    route.fulfill({
+  await page.route("**/api/v1/aircraft/*", (route) => {
+    const i = Number.parseInt(route.request().url().slice(-6), 16) - 0x100000;
+    const airport = (at = -1) => table.airports[at] ?? [];
+    return route.fulfill({
       json: {
         registration: "N12345",
         type: "BOEING 777-300ER",
         path: Array.from({ length: 300 }, (_, i) => [i / 10, i / 5]),
+        // With a leg before and after this one, which is the most there is to draw.
+        stops: [airport(1), airport(table.from[i]), airport(table.to[i]), airport(2)].flat(),
       },
-    }),
-  );
+    });
+  });
   return {
     stop() {
       stopped = true;
@@ -330,8 +334,9 @@ test("searching and choosing", async ({ playwright, baseURL }) => {
   await during("typing", () => box.pressSequentially("airline number 12", { delay: 60 }));
   await during("choosing an airline", () => box.press("Enter"));
   // Clicked from inside the page: working out where to click from outside blocks the page for 50 ms by itself.
-  const row = page.getByRole("listitem").nth(2).getByRole("button");
+  const row = page.getByRole("listitem").filter({ hasText: " to " }).first().getByRole("button");
   await during("choosing a flight", () => row.evaluate((button: HTMLElement) => button.click()));
+  await expect(page.getByText("Continues to")).toBeVisible();
   await reset(page);
   await drag(page, 6);
   const { gpu, blocks: dragging } = await read(page);
