@@ -48,7 +48,7 @@ export function legBeingFlown(stops: readonly Airport[], aircraft: SnapshotAircr
     const [since, left] = [kilometresBetween(from, aircraft), kilometresBetween(aircraft, to)];
     const direct = kilometresBetween(from, to);
     const detour = since + left - direct;
-    const off = aircraft.onGround ? 0 : degreesOff(aircraft, to);
+    const off = degreesOff(aircraft, to);
     const wrongWay = off > 90 && Math.min(since, left) > MANOEUVRING_KM;
     if (wrongWay || detour > LARGEST_DETOUR * Math.max(SHORTEST_KM, direct)) continue;
     const score = detour + off * KM_PER_DEGREE;

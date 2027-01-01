@@ -108,14 +108,17 @@ test("a picture that can't be read is skipped, and the next one still arrives", 
 
 describe.each(["world", "callsigns"])("GET /v1/snapshots/:version/%s", (part) => {
   async function serverWithPicture() {
-    const server = await createTestApi();
+    const provider = createSimulated({ count: 50 });
+    const { aircraft } = await provider.fetchPositions(new AbortController().signal);
+    const flying = aircraft.filter((one) => !one.onGround).length;
+    const server = await createTestApi({ provider });
     await server.inject("/v1/live");
     await vi.advanceTimersByTimeAsync(1_000);
-    return { server, url: `/v1/snapshots/${START / 1_000}/${part}` };
+    return { server, flying, url: `/v1/snapshots/${START / 1_000}/${part}` };
   }
 
   test("can be cached for ever, and is compressed for browsers that can read it", async () => {
-    const { server, url } = await serverWithPicture();
+    const { server, flying, url } = await serverWithPicture();
     const plain = await server.inject({ url });
     expect(plain.headers).toMatchObject({
       "cache-control": "public, max-age=31536000, immutable",
@@ -124,8 +127,8 @@ describe.each(["world", "callsigns"])("GET /v1/snapshots/:version/%s", (part) =>
     });
     expect(plain.headers["content-encoding"]).toBeUndefined();
     const { buffer } = Uint8Array.from(plain.rawPayload);
-    if (part === "world") expect(readSnapshot(buffer).count).toBe(50);
-    else expect(readCallsigns(buffer, 50)).toHaveLength(400);
+    if (part === "world") expect(readSnapshot(buffer).count).toBe(flying);
+    else expect(readCallsigns(buffer, flying)).toHaveLength(8 * flying);
 
     const small = await server.inject({ url, headers: { "accept-encoding": "gzip, deflate, br, zstd" } });
     expect(small.headers["content-encoding"]).toBe("br");

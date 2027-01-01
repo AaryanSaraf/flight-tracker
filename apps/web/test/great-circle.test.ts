@@ -35,7 +35,7 @@ test("says how far along a flight is, and estimates the rest", () => {
   const start = progressOf({ ...AIRLINER, ...DUBAI, groundSpeedKnots: 500 }, DUBAI, SYDNEY);
   expect(start.share).toBeCloseTo(0);
   expect(start.minutesLeft).toBeCloseTo(780, -1);
-  expect(progressOf({ ...AIRLINER, ...SYDNEY, onGround: true }, DUBAI, SYDNEY)).toEqual({
+  expect(progressOf({ ...AIRLINER, ...SYDNEY, groundSpeedKnots: 140 }, DUBAI, SYDNEY)).toEqual({
     share: 1,
     minutesLeft: null,
   });

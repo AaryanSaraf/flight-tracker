@@ -14,8 +14,8 @@ const DXB = airport("DXB", 25.25, 55.36);
 const SYD = airport("SYD", -33.95, 151.18);
 const CHC = airport("CHC", -43.49, 172.53);
 
-const flying = (latitude: number, longitude: number, headingDegrees: number, onGround = false) =>
-  ({ latitude, longitude, headingDegrees, onGround }) as SnapshotAircraft;
+const flying = (latitude: number, longitude: number, headingDegrees: number) =>
+  ({ latitude, longitude, headingDegrees }) as SnapshotAircraft;
 const legOf = (stops: Airport[], aircraft: SnapshotAircraft) => {
   const leg = legBeingFlown(stops, aircraft);
   return leg && `${leg.from.iata}-${leg.to.iata}`;
@@ -38,9 +38,8 @@ test("a route that the aircraft can't be on is not shown", () => {
   expect(legOf([], flying(25, 55, 0))).toBeNull();
 });
 
-test("turning to land or parked at the gate is no reason to doubt the route", () => {
+test("turning to land is no reason to doubt the route", () => {
   expect(legOf([DXB, SYD], flying(-33.5, 151.5, 10))).toBe("DXB-SYD");
-  expect(legOf([DXB, SYD], flying(-33.95, 151.18, 300, true))).toBe("DXB-SYD");
 });
 
 test("works across the date line", () => {

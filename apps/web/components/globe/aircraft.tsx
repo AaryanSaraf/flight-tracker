@@ -111,7 +111,6 @@ function createLayer() {
         ["heading", columns.heading, 1],
         ["groundSpeed", columns.groundSpeed, 1],
         ["positionAge", columns.positionAge, 1],
-        ["flags", columns.flags, 1],
         ["bright", bright, 1],
         ["correction", corrections, 4],
       ] as const) {

@@ -1,4 +1,4 @@
-import { aircraftAt, type Snapshot } from "@flight-tracker/contracts";
+import type { SnapshotAircraft } from "@flight-tracker/contracts";
 
 export type Path = [latitude: number, longitude: number][];
 
@@ -18,10 +18,9 @@ export function createPaths() {
   const tracks = new Map<string, Track>();
 
   return {
-    add(snapshot: Snapshot) {
-      const now = snapshot.observedAt;
-      for (let i = 0; i < snapshot.count; i++) {
-        const { icao24, latitude, longitude, headingDegrees: heading, onGround } = aircraftAt(snapshot, i);
+    /** Everyone seen at that time, in Unix seconds, including those on the ground. */
+    add(now: number, aircraft: readonly SnapshotAircraft[]) {
+      for (const { icao24, latitude, longitude, headingDegrees: heading, onGround } of aircraft) {
         const track = tracks.get(icao24);
         const point: Path[number] = [Number(latitude.toFixed(3)), Number(longitude.toFixed(3))];
         // On the ground a flight is over, or hasn't begun.

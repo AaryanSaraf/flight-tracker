@@ -51,9 +51,7 @@ export function FlightList({
                 </span>
               </span>
               <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
-                {aircraft.onGround
-                  ? "On the ground"
-                  : aircraft.altitudeFeet !== null && `${aircraft.altitudeFeet.toLocaleString("en")} ft`}
+                {aircraft.altitudeFeet !== null && `${aircraft.altitudeFeet.toLocaleString("en")} ft`}
               </span>
             </button>
           </li>

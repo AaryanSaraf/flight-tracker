@@ -37,8 +37,6 @@ test("says who every aircraft is, in the order of the snapshot", async () => {
   const response = await server.inject(url);
   expect(response.headers["cache-control"]).toContain("immutable");
   const table: FlightTable = flightTableSchema.parse(response.json());
-  expect([table.from.length, table.to.length]).toEqual([COUNT, COUNT]);
-
   const world = readSnapshot(
     Uint8Array.from((await server.inject(url.replace("flights", "world"))).rawPayload).buffer,
   );
@@ -46,7 +44,8 @@ test("says who every aircraft is, in the order of the snapshot", async () => {
     Uint8Array.from((await server.inject(url.replace("flights", "callsigns"))).rawPayload).buffer,
     world.count,
   );
-  for (let i = 0; i < COUNT; i++) {
+  expect([table.from.length, table.to.length]).toEqual([world.count, world.count]);
+  for (let i = 0; i < world.count; i++) {
     const named = callsigns[8 * i] !== 32;
     expect((table.from[i] ?? -1) >= 0, `aircraft ${i} has a route if it has a callsign`).toBe(named);
   }

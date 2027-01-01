@@ -10,7 +10,8 @@ test("the page shows the API's aircraft on the globe", async ({ page, request })
   // A new database has no picture yet. Until the first one is ready the API answers 503, which Chrome logs.
   await expect.poll(async () => (await request.get("/api/v1/live")).status()).toBe(200);
   await page.goto("/");
-  await expect(page.getByText("5,000 simulated aircraft")).toBeVisible();
+  // The others of the 5,000 are on the ground.
+  await expect(page.getByText(/^4,\d{3} simulated aircraft/)).toBeVisible();
   // Not "just now": the API starts with the picture it saved last time.
   await expect(page.getByText(/^Updated /)).toBeVisible();
   expect(await (await request.get("/api/v1/status")).json()).toMatchObject({ database: "up" });
@@ -36,7 +37,7 @@ test("the page shows the API's aircraft on the globe", async ({ page, request })
 
   const { version } = await (await request.get("/api/v1/live")).json();
   const callsigns = await request.get(`/api/v1/snapshots/${version}/callsigns`);
-  expect((await callsigns.body()).toString()).toMatch(/^[A-Z0-9 ]{40000}$/);
+  expect((await callsigns.body()).toString()).toMatch(/^([A-Z0-9 ]{8}){4000,4999}$/);
 
   expect(errors).toEqual([]);
 });

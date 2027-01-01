@@ -33,7 +33,6 @@ export const aircraftPose = /* glsl */ `
   attribute float heading;
   attribute float groundSpeed;
   attribute float positionAge;
-  attribute float flags;
   /** 0 for those that don't match the search, or else 1. */
   attribute float bright;
   attribute vec4 correction;
@@ -72,7 +71,6 @@ export const aircraftPose = /* glsl */ `
     float opacity = smoothstep(horizon, horizon + 0.08, dot(place, cameraPosition) / distance);
     // Old news fades, until it is as faint as it gets when the prediction stops.
     opacity *= mix(1.0, 0.3, smoothstep(240.0, ${float(MAX_PREDICTED_SECONDS)}, ageNow()));
-    bool onGround = mod(flags, 2.0) > 0.5;
-    return opacity * (onGround ? 0.45 : 1.0) * (bright > 0.5 ? 1.0 : ${float(FADED)});
+    return opacity * (bright > 0.5 ? 1.0 : ${float(FADED)});
   }
 `;
