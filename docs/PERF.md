@@ -126,7 +126,40 @@ The 333 routes we don't show can't be right: the way over the aircraft's positio
 | Routes | 633,186 | 8.2 s |
 | Aircraft | 601,816 | 7.6 s |
 
-Meanwhile the API was never busy for more than 49 ms at a time and used at most 150 MB of memory. The tables take 122 MB on disk. After that, one version's file takes 40 to 106 ms to make, once for everybody, and looking up one aircraft 0.4 ms.
+Meanwhile the API was never busy for more than 49 ms at a time and used at most 150 MB of memory. The tables take 122 MB on disk. After that, one version's file takes [about 43 ms](#under-load) to make, once for everybody, and looking up one aircraft 0.4 ms.
+
+## Under load
+
+`pnpm load` asks one API process for 6 seconds in each row, with 10,000 aircraft. A new version comes every 5 seconds, not every 96, so its cost is counted many times over. "Visitors" is a mix: 45% ask whether there is something new, 45% for the world, and the rest for callsigns, flights and single aircraft.
+
+| | Requests a second | Middle | 95% | 99% | Slowest | Sent | Processor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Visitors** | 1,009 | 1.2 ms | **3.1 ms** | 29.9 ms | 66 ms | 49 MB/s | 14% |
+| Twice as many | 1,990 | 1.1 ms | 2.5 ms | 17.9 ms | 54 ms | 94 MB/s | 17% |
+| 4 times | 4,026 | 1.1 ms | 2.2 ms | 17.1 ms | 55 ms | 191 MB/s | 27% |
+| 8 times | 8,002 | 1.1 ms | 2.4 ms | 33 ms | 67 ms | 379 MB/s | 39% |
+| Only "is there something new" | 995 | 1.1 ms | 2 ms | 28 ms | 78 ms | | 20% |
+| Only the world | 1,019 | 1.1 ms | 2 ms | 25.3 ms | 66 ms | 103 MB/s | 14% |
+| Only callsigns | 1,019 | 1.1 ms | 1.9 ms | 14.2 ms | 66 ms | 31 MB/s | 12% |
+| Only flights | 997 | 1.2 ms | 2 ms | 23.8 ms | 61 ms | 18 MB/s | 13% |
+| Only single aircraft | 1,005 | 2 ms | 3.6 ms | 30.9 ms | 69 ms | | 28% |
+
+None failed, and the process used 139 to 170 MB of memory. The slowest 1% are those that arrive while a new version is being made.
+
+| Change | Before | After | |
+| --- | --- | --- | --- |
+| Remembering what the last version looked up | 76 ms to make the flight list, and none without the database | 43 ms, and it works without | Kept |
+| Logging only what goes wrong, at 8,000 requests a second | 55 to 56% of the processor, 413 bytes a request | 45 to 46%, nothing | Kept |
+
+Each number for the log is from 3 runs, with and without in turns.
+
+Through the web server, which passes `/api` on, 95% took 4.3 ms at 1,000 a second and 4.4 ms at 4,000. At 8,000 it was overloaded and 11,335 requests failed.
+
+With the database frozen, 300 people who chose an aircraft at the same moment all had an answer within 2.1 seconds. Meanwhile "is there something new" took 1 ms.
+
+**Two ways this measurement was wrong at first.** The load tool we tried, autocannon, was itself the slowest part with one thread, so it measured its own queue. It also sends each second's requests all at once, which no crowd does. Ours uses 4 threads and random moments.
+
+Not measured: a real server, and visitors on other computers. Here both shared one Mac.
 
 ## Size of one world update
 

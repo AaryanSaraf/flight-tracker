@@ -9,7 +9,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **2. Aircraft on the globe** (done) | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
 | **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
-| **5. Under pressure** | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
+| **5. Under pressure** (done) | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
 | **6. Launch** | A public URL | Your approval |
 
 ## Phase 0: done
@@ -84,6 +84,23 @@ Each phase ends with something you can see working, and a gate that has to pass 
 **Not checked**: the same devices as in phase 2, and a screen reader. The names and roles are there, but nobody has listened to them.
 
 **To judge by eye**: how well the dotted route stands out from the dots of the land, how far the others fade, and how the list "In view" feels while the globe turns.
+
+## Phase 5: done
+
+- [x] Repeatable load test, `pnpm load`, against the real program with an invented OpenSky
+- [x] Drills as tests: the source down for an hour, our own API gone and back, the database cut off and frozen
+- [x] The flight list and the path of an aircraft no longer need the database once they are in memory
+- [x] A picture that has lost most of its aircraft is refused
+- [x] The card says when an old aircraft was last seen, and no longer how long it has left
+- [x] Visitors never see an internal error message, and the log holds only what went wrong
+
+**Gate**: both halves pass. One process answers 1,000 requests a second, 95% of them within 3.1 ms, and still does well at 8,000. An hour into an outage the page shows its age, and the globe, search, list and card work. That is a browser test, in `outage.test.ts`. [PERF.md](PERF.md#under-load) has the numbers.
+
+**Not checked**: a real server and a real network. The visitors and the API shared one Mac.
+
+**For phase 6**: at 1,000 requests a second the API sends 49 MB a second, so the connection fills up long before the processor. The files that never change belong on a CDN. Requests should also not pass through the web server, which failed at 8,000 a second.
+
+**To judge by eye**: how faint the aircraft are during an outage.
 
 ## Later phases
 

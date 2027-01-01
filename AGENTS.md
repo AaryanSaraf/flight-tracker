@@ -8,6 +8,7 @@
 - `apps/api/src/business/service/`: combines modules into use cases
 - `apps/api/src/business/modules/`: `feed` (when to poll), `airspace` (versions and paths) and `flights` (airlines, routes and types)
 - `apps/api/src/data/`: Postgres and provider clients
+- `apps/api/load/`: the load test, with its own stand-in for the internet
 - `packages/contracts/`: shapes shared by web and API
 - `docs/`: `SPEC.md` (what), `TDD.md` (how and why), `PLAN.md` (order)
 
@@ -27,10 +28,10 @@
 - The API uses simulated aircraft unless `POSITION_PROVIDER=opensky`. Real polls cost credits: 4 each, 4,000 a day.
 - With `opensky` or `adsblol`, the first start downloads about 15 MB of airlines, airports, routes and aircraft. Simulated aircraft have their own.
 - The API runs TypeScript directly in Node, with no build step. Imports need the `.ts` ending, and enums and parameter properties don't work.
-- `pnpm test:db` and `pnpm e2e` need `pnpm db:up`.
+- `pnpm test:db`, `pnpm e2e` and `pnpm load` need `pnpm db:up`.
 - `lib/motion.ts` and the shader in `components/globe/aircraft-pose.ts` do the same sums. Change both, and run `pnpm e2e`.
 - `data/land.bin`, `data/land-tiles.json` and `public/land/` are made from `data/globe.json` by `pnpm --filter web land`.
-- `pnpm perf` needs a real GPU, so CI doesn't run it.
+- `pnpm perf` needs a real GPU, and `pnpm load` a computer with nothing else to do, so CI runs neither.
 - Don't re-run `shadcn add @aceternity/globe-demo`: it overwrites our globe and installs an incompatible alpha.
 
 <!-- harness:start (managed by `harness init`; edit harness.json instead) -->

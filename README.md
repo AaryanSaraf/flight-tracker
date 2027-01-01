@@ -2,7 +2,7 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 4. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It isn't online yet.
+**Status**: phase 5. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It isn't online yet.
 
 ## Run it
 
@@ -28,6 +28,7 @@ pnpm test         # needs nothing else running
 pnpm test:db      # needs pnpm db:up
 pnpm e2e          # needs pnpm db:up and Google Chrome
 pnpm perf         # measures the globe on this computer's GPU, for docs/PERF.md
+pnpm load         # measures the API under load, needs pnpm db:up
 ```
 
 ## Read more
