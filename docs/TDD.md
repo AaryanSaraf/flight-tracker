@@ -107,10 +107,14 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 
 ### 4. Drawing 10,000 aircraft
 
-- **One draw call.** All aircraft share one shape, drawn with GPU instancing.
+- **One draw call.** All aircraft share one shape, drawn with GPU instancing. The shape is the aeroplane from Maki, Mapbox's public domain icons for maps.
 - **The GPU does the moving.** Position, heading, speed and time are uploaded once per update. The vertex shader moves each aircraft along its path every frame, so JavaScript does no work per aircraft per frame.
-- **No teleporting.** When an update arrives, each aircraft glides from its predicted position to the real one over about a second.
+- **No teleporting.** When an update arrives, each aircraft glides from its predicted position to the real one over about a second. JavaScript works out the corrections once per update, in [motion.ts](../apps/web/lib/motion.ts), and the GPU shrinks them to nothing. A correction of over 130 km is a wrong prediction, so that aircraft jumps.
+- **Old news fades.** After 4 minutes without a new position an aircraft starts to fade, and after 10 it stops. Aircraft on the ground are drawn faintly.
+- **One frame a second is enough when nothing else happens.** Even at the closest zoom, an airliner moves a tenth of a pixel in a second. Dragging, turning and gliding draw every frame.
 - **React stays out of it.** Aircraft live in typed arrays, never in component state.
+
+The sums exist twice, in the shader and in `motion.ts`. A browser test flies one aircraft east and north and checks that the GPU draws it where it should be.
 
 ### 5. Finding a flight (`flights`)
 
@@ -142,9 +146,9 @@ Without the airline table, that compressed to 92 KB in a test with 10,000 callsi
 
 ### 6. Turning by itself
 
-- **The camera moves, not the Earth**, so aircraft positions need no extra work.
+- **The camera moves, not the Earth**, so aircraft positions need no extra work. The lights move with the camera, or the far side would be dark.
 - **Turn by elapsed time.** The `autoRotate` built into our globe controls turns a fixed amount per frame, so a 120 Hz screen would spin twice as fast as a 60 Hz one. We move the camera ourselves.
-- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, nothing is selected, no search is active, and the view isn't zoomed in. Keep this as a plain function, so it is tested without a browser.
+- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, and the view isn't zoomed in. From phase 4, also only when nothing is selected and no search is active. It is a plain function in [spin.ts](../apps/web/lib/spin.ts), so it is tested without a browser.
 - **No extra downloads.** It only turns at the opening zoom or further out, where the world snapshot is enough and no tiles are needed.
 
 ## The optimisation catalogue
@@ -162,7 +166,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 
 **Frustum culling needs a closer look.** three.js already skips objects outside the camera's view, but all aircraft are one object, so it either draws all or none. Testing 10,000 aircraft one by one in JavaScript would likely cost more than letting the GPU discard them. On a globe two other things matter more:
 
-1. **Horizon culling.** Half the aircraft are inside the view but behind the Earth. One dot product in the shader removes them.
+1. **Horizon culling.** Half the aircraft are inside the view but behind the Earth. One dot product in the shader can skip them. **Tried and taken out**: with 10,000 aircraft it made no measurable difference on an M1. Try again if a phone struggles.
 2. **Culling the network, not the drawing.** The view and the horizon together say which tiles are visible, so only those are downloaded.
 
 ### The ones that are easy to miss
@@ -172,15 +176,17 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Sharing one request between simultaneous callers | 500 people click one aircraft and cause 500 lookups | 1 |
 | Knowing the price list | Any box over 400 square degrees costs the same 4 credits as the whole world, so "just the visible area" often saves nothing | 1 |
 | Random delay on timers | Every browser asks in the same second | 1 |
-| Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time | 2 |
+| Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time. **Done** | 2 |
 | Caching "not found" | Aircraft with no known type are looked up forever | 4 |
 | Cancelling outdated requests | A fast spin downloads tiles for places already passed | 3 |
-| Pausing when the tab is hidden | Background tabs keep polling, and coming back replays everything missed | 2 |
-| Drawing only when something changed | A still globe drains the battery. A turning globe has to draw every frame, so this helps once it stops | 2 |
-| Preparing land dots in advance | Computing them blocks loading for 321 ms today, and land is one object per country (176) instead of one in total | 2 |
+| Pausing when the tab is hidden | Background tabs keep polling, and coming back replays everything missed. **Done** | 2 |
+| Drawing only when something changed | A still globe drains the battery. A turning globe has to draw every frame, so this helps once it stops. **Done** | 2 |
+| Preparing land dots in advance | Computing them blocked loading for 325 ms, and land was one object per country (176) instead of one in total. **Done** | 2 |
+| Giving the GPU time to start | Waiting for it made one 57 ms block. Creating the renderer and using it are now separate steps. **Done** | 2 |
+| Leaving out libraries we hardly use | three-globe was 372 KB of the download, and only its glow was still needed. **Done** | 2 |
 | Limiting pixel density to 2 | A 3x phone draws 2.25 times the pixels for no visible gain. **Done** | 0 |
 | Same-origin API | Cross-origin requests can need an extra round trip first. **Done** | 0 |
-| Freeing GPU memory | It isn't garbage collected. The globe library's own cleanup freed 4 of 358 resources; ours frees all of them. **Done for the globe** | 0 |
+| Freeing GPU memory | It isn't garbage collected. Each update brings new buffers, so the old ones are freed first. **Done** | 0, 2 |
 | Handling the date line and poles | Tiles and paths break at 180° | 3 |
 
 ### Not using, and what would change that
@@ -212,8 +218,9 @@ Some callsigns cover several legs. EK412 is Dubai, Sydney, Christchurch, and 5% 
 
 It started as Aceternity's globe. What we changed, and why:
 
-- **Kept**: hex-dot land, lighting, atmosphere.
+- **Kept**: dotted land, lighting, atmosphere.
 - **Removed**: demo arcs, points and rings. They create objects per item and change at random.
+- **Replaced**: three-globe, the library that drew the rest. The land dots come from a file prepared with the same hexagon grid, and the glow is that library's own shader.
 - **Fixed**: it built a new scene and camera on every render, locked zoom, and didn't compile with React 19 types.
 - **Pinned**: its installer replaces `@react-three/fiber` with a v10 alpha that `drei` doesn't support. We stay on v9, so **don't re-run `shadcn add @aceternity/globe-demo`**.
 
@@ -226,4 +233,4 @@ It started as Aceternity's globe. What we changed, and why:
 | Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
 | Routes missing or wrong | All three samples were found, one only after dropping leading zeros. The share of live aircraft with a route is not measured | Hide the section when unknown, and label airport searches "flights with a known route" |
 | Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
-| 10,000 aircraft is a guess at the peak | Five snapshots had 5,253 to 5,308, all between 08:55 and 09:25 UTC on 2027-01-01, a public holiday. About 5,000 were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |
+| 10,000 aircraft is a guess at the peak | On 2027-01-01, a public holiday, there were about 5,300 around 09:00 UTC and 7,794 at 13:41 UTC. 7,528 of those were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |

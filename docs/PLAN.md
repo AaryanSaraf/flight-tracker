@@ -6,7 +6,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | --- | --- | --- |
 | **0. Setup** (done) | Globe on a page, connected through every layer to Postgres | All checks pass from a clean copy |
 | **1. Live feed** (done) | An API serving the world's aircraft within budget | A simulated 24 hours stays within 3,600 credits. 1,000 viewers cause no more upstream calls than 1 |
-| **2. Aircraft on the globe** | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
+| **2. Aircraft on the globe** (done) | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
 | **3. Detail where you look** | Extra detail for the visible area, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
@@ -19,7 +19,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [x] Postgres in Docker, on port 5439
 - [x] Aceternity globe, adapted and themed
 - [x] Tests: unit, real database, real browser
-- [x] CI workflow, which has not run yet because there is no GitHub repository
+- [x] CI workflow
 - [x] Harness configured, and its sandbox tested against this project
 
 ## Phase 1: done
@@ -35,16 +35,22 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **Not known yet**: when OpenSky refills credits, and how many aircraft fly at the busiest hour. The poller learns the first, and the `poll` table records the second.
 
-## Phase 2: aircraft on the globe
+## Phase 2: done
 
-1. Start `docs/PERF.md` with a repeatable frame-time measurement
-2. Instanced aircraft layer, moved by the GPU, with horizon culling
-3. Gliding corrections and server-time correction
-4. Land dots prepared in advance and merged into one object
-5. The turning globe: speed control, stop on input, start again when idle. Same speed on 60 Hz and 120 Hz screens
-6. Draw only on change, and pause in hidden tabs
+- [x] Repeatable measurement, `pnpm perf`
+- [x] Instanced aircraft layer, moved by the GPU. Horizon culling was tried and taken out, because it made no measurable difference
+- [x] Gliding corrections and server-time correction
+- [x] Land dots prepared in advance, drawn as one object
+- [x] The turning globe: speed control, stop on input, start again when idle. Same speed at any frame rate
+- [x] Draw only on change, and pause in hidden tabs
+- [x] Number of aircraft, source and age in the header
+- [x] Run against the real OpenSky, with 7,528 aircraft on the globe
 
-Do this one together: the results have to be judged by eye and on a real GPU.
+**Gate**: both halves pass on an M1 Mac. [PERF.md](PERF.md) has the numbers.
+
+**Not checked**: a phone, a slower laptop, and Safari or Firefox.
+
+**To judge by eye**: the spin speeds, the size and colour of the aircraft, and the opening view.
 
 ## Phase 4: what is known already
 
