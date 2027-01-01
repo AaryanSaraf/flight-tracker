@@ -2,14 +2,16 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 6. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It runs on your own computer.
+Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to.
+
+**This branch is one of two architectures.** Here the whole site is one process that never stops, ready for Railway. On [`main`](https://github.com/AaryanSaraf/flight-tracker/tree/main) it runs on Vercel, as many short-lived copies that share a database. The README there [compares them](https://github.com/AaryanSaraf/flight-tracker/blob/main/README.md#two-architectures).
 
 ## Run it on your computer
 
 You need [Node](https://nodejs.org) 22.18 or newer, [Docker](https://www.docker.com/products/docker-desktop/) running, and pnpm 11 (`npm install -g pnpm@11`).
 
 ```bash
-git clone https://github.com/AaryanSaraf/flight-tracker.git
+git clone --branch railway https://github.com/AaryanSaraf/flight-tracker.git
 cd flight-tracker
 pnpm install
 pnpm db:up      # Postgres in Docker, on port 5439
@@ -55,7 +57,7 @@ pnpm build        # the page as plain files, which the API serves online
 
 ## Hosting
 
-It isn't online, by choice. It is ready to be: the whole site is one container, and CI builds and starts it on every change.
+This version isn't online, by choice. It is ready to be: the whole site is one container, and CI builds and starts it on every change.
 
 ```bash
 docker build -t flight-tracker .
