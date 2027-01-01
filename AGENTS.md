@@ -10,7 +10,7 @@
 - `apps/api/src/data/`: Postgres and provider clients
 - `apps/api/load/`: the load test, with its own stand-in for the internet
 - `packages/contracts/`: shapes shared by web and API
-- `docs/`: `SPEC.md` (what), `TDD.md` (how and why), `PLAN.md` (order)
+- `docs/`: `SPEC.md` (what), `TDD.md` (how and why), `PLAN.md` (order), `LAUNCH.md` (going online)
 
 ## Architecture rules
 
@@ -27,6 +27,7 @@
 
 - The API uses simulated aircraft unless `POSITION_PROVIDER=opensky`. Real polls cost credits: 4 each, 4,000 a day.
 - With `opensky` or `adsblol`, the first start downloads about 15 MB of airlines, airports, routes and aircraft. Simulated aircraft have their own.
+- Online, and in `pnpm e2e` and `pnpm perf`, the API serves the page that `pnpm build` leaves in `apps/web/out`. Only `pnpm dev` runs a Next.js server, so nothing may depend on one.
 - The API runs TypeScript directly in Node, with no build step. Imports need the `.ts` ending, and enums and parameter properties don't work.
 - `pnpm test:db`, `pnpm e2e` and `pnpm load` need `pnpm db:up`.
 - `lib/motion.ts` and the shader in `components/globe/aircraft-pose.ts` do the same sums. Change both, and run `pnpm e2e`.

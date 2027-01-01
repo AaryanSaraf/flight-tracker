@@ -25,7 +25,7 @@ Why 96 seconds is fine: 4,000 credits less 400 held back buys 900 polls a day. A
 ```
 apps/web                    frontend
 apps/api/src
-  controller/               HTTP only: parse, call a service, set cache headers
+  controller/               HTTP only: parse, call a service, set cache headers, serve the page
   business/
     service/                combines modules to answer one use case
     modules/feed/           getting data: which provider, when to poll, what we can afford
@@ -101,10 +101,16 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 | `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
 | `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels, search and the list |
 | `GET /v1/snapshots/:version/flights` | One year, `immutable`. 503 and not cached before the first import | Airlines, airports and routes, for search and the list |
-| `GET /land/:version/:tile.bin`, from the web app | One year, `immutable` | Finer land for the area in view |
+| `GET /`, the page | Browsers ask every time. A CDN keeps it for a minute, and for a day if we stop answering | A new version is seen at once |
+| `GET /_next/static/…`, its scripts and styles | One year, `immutable` | Their names change with their content |
+| `GET /land/:version/:tile.bin` | One year, `immutable` | Finer land for the area in view |
 | `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found". 10 seconds if the database could not be asked | Asked only for the chosen aircraft |
 
 `nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
+
+**One process is the whole site.** Nothing on the page needs a server of its own, so Next.js builds it into plain files and the API serves them. [page.ts](../apps/api/src/controller/page.ts) A separate web server took up to 250 MB of memory to pass requests on, and was the first thing to fail under load. In development, `pnpm dev` still runs Next.js by itself, which passes `/api` on.
+
+**A CDN in front doesn't confuse the rest.** Its copy of `/v1/live` is at most 3 seconds old, so visitors still wake the poller. The browser adds the `Age` header to the time of the answer, so aircraft aren't drawn where they were. And because the first request for a version fills the CDN's copy, our traffic grows with the number of updates and not with the number of visitors.
 
 ### 4. Drawing 10,000 aircraft
 

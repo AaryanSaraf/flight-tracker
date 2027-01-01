@@ -10,7 +10,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** (done) | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
-| **6. Launch** | A public URL | Your approval |
+| **6. Launch** (ready, not online) | A public URL | Your approval |
 
 ## Phase 0: done
 
@@ -102,9 +102,23 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **To judge by eye**: how faint the aircraft are during an outage.
 
-## Later phases
+## Phase 6: ready, waiting for approval
 
-Planned in detail when the phase before is finished, since its measurements will change them. The techniques for each are in the [design document](TDD.md#the-optimisation-catalogue).
+- [x] One container for everything: the API serves the page too, so there is no web server in between
+- [x] Page compressed once, when it is built. 460 KB instead of 557
+- [x] Cache headers that a CDN can follow, for the page as well
+- [x] CI builds the container and starts it
+- [x] Tried here with an empty database: it creates its tables, comes back with the same picture after a restart, and stops when asked
+- [x] The steps, costs and risks, in [LAUNCH.md](LAUNCH.md)
+- [ ] Online with invented aircraft
+- [ ] OpenSky asked from the host
+- [ ] OpenSky's terms read by the owner of the account
+- [ ] Online with real aircraft
+- [ ] Checked on a phone, in Safari and in Firefox, which needs the public address
+
+**Gate**: your approval, twice. Once for going online, and once for real aircraft.
+
+**Found on the way**: with 10,000 aircraft, the arrival of new positions can block the page for a little over 50 ms on a busy computer. Phase 4 had that too. [PERF.md](PERF.md#the-globe) has the numbers.
 
 ## Using your harness
 
@@ -146,4 +160,5 @@ A task that depends on another waits until you merge the first one, so expect to
 
 ## Open questions for you
 
-1. **Where will it run?** Decide after testing OpenSky from the provider, since it may refuse some networks.
+1. **Where will it run?** Everything is prepared for Railway, and the container runs anywhere else too. OpenSky has to be asked from there before it is final.
+2. **May a public page show OpenSky's live data?** Only you can read and accept their terms. See [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft).

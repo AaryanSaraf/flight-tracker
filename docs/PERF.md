@@ -32,6 +32,8 @@ Also checked: the globe turns 2.0° a second at 60 and at 750 frames a second, a
 Without a graphics chip, Chrome draws on the processor. The M1 then manages 7 frames a second with no
 aircraft, 4.7 with 5,000 and 4 with 10,000, so most of that time goes on the globe and not on the aircraft.
 
+**Not always met**: on the evening of 2027-01-01 the longest block while dragging was 50 to 88 ms in five runs. The code of phase 4 gave 55 to 86 ms in the same hour, so it is not new. Part of it comes from the test, which draws without the screen's limit and so keeps the GPU's queue full. At the screen's own pace, new positions cost 30 to 50 ms, which a busy computer stretches beyond 50. Still to be shortened.
+
 Not measured: a phone, a slower laptop, Safari and Firefox.
 
 ## Looking closer
@@ -160,6 +162,23 @@ With the database frozen, 300 people who chose an aircraft at the same moment al
 **Two ways this measurement was wrong at first.** The load tool we tried, autocannon, was itself the slowest part with one thread, so it measured its own queue. It also sends each second's requests all at once, which no crowd does. Ours uses 4 threads and random moments.
 
 Not measured: a real server, and visitors on other computers. Here both shared one Mac.
+
+## One process instead of two
+
+Until phase 6 a Next.js server sent the page and passed requests on to the API. Now the API sends the page from files that are compressed once, when they are built.
+
+| | Web server and API | API alone |
+| --- | --- | --- |
+| Page download | 557 KB | **460 KB** |
+| Its scripts | 528 KB | 443 KB |
+| Memory of the web server, after 20,000 requests | 250 MB | none |
+| Memory of the API, after 40,000 requests for the page | | 120 MB |
+| Pages a second, 50 visitors at once | 5,053 | 4,726 and 4,955 |
+| 8,000 requests a second for data | 11,335 failed | goes straight to the API |
+
+The container is 391 MB. It holds no build tools and no secrets.
+
+The load test was repeated to see whether this slowed the API down. That evening the computer was too busy to tell: phase 5's own code failed 42,617 requests in one run and none in the next. So [the numbers above](#under-load) are still those of phase 5.
 
 ## Size of one world update
 

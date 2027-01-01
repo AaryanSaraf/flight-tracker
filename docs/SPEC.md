@@ -75,8 +75,8 @@ Measured on the production build. "Today" is from 2027-01-01, on an M1 Mac in he
 | Credits used per day | 3,600 or less | 3,596 in a simulated day of constant viewing |
 | Frame time with 10,000 aircraft, 95th percentile, on a mid-range laptop | 16.7 ms or less | 5.7 ms on an M1 |
 | JavaScript run on the main thread per frame for aircraft movement | none | none |
-| Longest main-thread block while loading | 50 ms or less | none over 50 ms in 5 first visits |
-| Page download, compressed | 600 KB or less | 557 KB |
+| Longest main-thread block while loading | 50 ms or less | none over 50 ms in 4 of 5 first visits, and 57 ms in the other |
+| Page download, compressed | 600 KB or less | 460 KB |
 | One world update, compressed | 150 KB or less | 89 KB, with 7,276 real aircraft in the air |
 | Who everybody is, compressed | 100 KB or less | 82 KB, with 7,276 real aircraft in the air |
 | Requests caused by typing in the search box | 0 | 0, tested in a browser |

@@ -2,7 +2,7 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 5. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It isn't online yet.
+**Status**: phase 6. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It is ready to go online, and isn't there yet.
 
 ## Run it
 
@@ -29,6 +29,7 @@ pnpm test:db      # needs pnpm db:up
 pnpm e2e          # needs pnpm db:up and Google Chrome
 pnpm perf         # measures the globe on this computer's GPU, for docs/PERF.md
 pnpm load         # measures the API under load, needs pnpm db:up
+pnpm build        # the page as plain files, which the API serves online
 ```
 
 ## Read more
@@ -36,5 +37,6 @@ pnpm load         # measures the API under load, needs pnpm db:up
 - [Spec](docs/SPEC.md): what it does, targets and limits
 - [Technical design](docs/TDD.md): architecture, data flow and every optimisation
 - [Plan](docs/PLAN.md): phases, and how the Claude harness is used
+- [Launch](docs/LAUNCH.md): how it goes online, what it costs and what to check first
 
-Data sources: [The OpenSky Network](https://opensky-network.org), [adsb.lol](https://adsb.lol) (ODbL), [Mictronics' aircraft database](https://github.com/Mictronics/aircraft-database) (ODC-By) and [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data) (CC0). Globe adapted from [Aceternity UI](https://ui.aceternity.com) and [three-globe](https://github.com/vasturiano/three-globe) (MIT). Aeroplane from [Maki](https://github.com/mapbox/maki) (CC0). Controls from [shadcn/ui](https://ui.shadcn.com).
+Data sources: [The OpenSky Network](https://opensky-network.org), [adsb.lol](https://adsb.lol) (ODbL), [Mictronics' aircraft database](https://github.com/Mictronics/aircraft-database) (ODC-By) and [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data) (CC0). Positions as described in Schäfer et al., "Bringing Up OpenSky: A Large-scale ADS-B Sensor Network for Research", IPSN 2014. Globe adapted from [Aceternity UI](https://ui.aceternity.com) and [three-globe](https://github.com/vasturiano/three-globe) (MIT). Aeroplane from [Maki](https://github.com/mapbox/maki) (CC0). Controls from [shadcn/ui](https://ui.shadcn.com).
