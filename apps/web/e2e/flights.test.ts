@@ -235,14 +235,19 @@ test.describe("with a stopover, in the middle of the Atlantic", () => {
   test.describe("for those who don't mind motion", () => {
     test.use({ contextOptions: { reducedMotion: "no-preference" } });
     test("a light runs to the destination, again and again", async ({ page }) => {
+      await page.clock.install();
       await serve(page, 0, sky([south, north]));
       await page.goto("/");
       await page.getByRole("listitem").getByRole("button").click();
-      await page.waitForTimeout(1_500);
+      await expect(card(page, "UAE412")).toBeVisible();
+      // From here time only moves with us. A slow computer draws so rarely that it would miss the light.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2_000));
       // White has blue in it, and the route hasn't.
-      const isLit = async () => Math.max(...(await lightAbove(page, 60, 160, 0, "blue"))) > 180;
-      for (const lit of [true, false, true])
-        await expect.poll(isLit, { intervals: [50], timeout: 15_000 }).toBe(lit);
+      const isLit = async () => {
+        await page.clock.fastForward(250);
+        return Math.max(...(await lightAbove(page, 60, 160, 0, "blue"))) > 180;
+      };
+      for (const lit of [true, false, true]) await expect.poll(isLit, { intervals: [0] }).toBe(lit);
     });
   });
 
