@@ -2,21 +2,42 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 6. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It is ready to go online, and isn't there yet.
+**Status**: phase 6. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It runs on your own computer.
 
-## Run it
+## Run it on your computer
 
-Needs Node 22.18 or newer, pnpm 11 and Docker.
+You need [Node](https://nodejs.org) 22.18 or newer, [Docker](https://www.docker.com/products/docker-desktop/) running, and pnpm 11 (`npm install -g pnpm@11`).
 
 ```bash
+git clone https://github.com/AaryanSaraf/flight-tracker.git
+cd flight-tracker
 pnpm install
-pnpm db:up      # Postgres on port 5439
-pnpm dev        # http://localhost:3000, API on port 4000
+pnpm db:up      # Postgres in Docker, on port 5439
+pnpm dev        # the page on port 3000, the API on port 4000
 ```
 
-The page should show a turning globe and say how many simulated aircraft are in the air, between 4,000 and 5,000.
+Open http://localhost:3000. You should see a turning globe and between 4,000 and 5,000 simulated aircraft. No account or key is needed.
 
-Aircraft are simulated by default. For real ones, copy `.env.example` to `.env`, add your OpenSky credentials and set `POSITION_PROVIDER=opensky`. The first start then downloads about 15 MB of airlines, airports, routes and aircraft types, and search works once that is done. See what the API serves at http://localhost:4000/v1/live.
+Stop it with Ctrl+C, and the database with `pnpm db:down`. What it stored stays.
+
+### With real aircraft
+
+1. Make a free account at [OpenSky](https://opensky-network.org) and create an API client on [your account page](https://opensky-network.org/my-opensky/account).
+2. Copy `.env.example` to `.env`. It is never committed.
+3. In `.env`, set `POSITION_PROVIDER=opensky`, `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
+4. Run `pnpm dev` again.
+
+The first start downloads about 15 MB of airlines, airports, routes and aircraft types. Search works once that is done, after about half a minute. OpenSky gives 4,000 credits a day and each update costs 4. The API spreads them over the day, and stops asking when nobody has the page open.
+
+### If something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| `Cannot connect to the Docker daemon` | Start Docker, then run `pnpm db:up` again |
+| `EADDRINUSE` | Another program uses port 3000 or 4000. Stop it first |
+| "Can’t reach the flight data" | The API isn't running. Its error is in the terminal where you ran `pnpm dev` |
+| "The globe couldn’t load" | Turn on hardware acceleration in the browser's settings |
+| No real aircraft appear | OpenSky refuses some networks. Turn off your VPN |
 
 ## Check it
 
@@ -32,11 +53,21 @@ pnpm load         # measures the API under load, needs pnpm db:up
 pnpm build        # the page as plain files, which the API serves online
 ```
 
+## Hosting
+
+It isn't online, by choice. It is ready to be: the whole site is one container, and CI builds and starts it on every change.
+
+```bash
+docker build -t flight-tracker .
+docker run --rm -p 8080:8080 -e PORT=8080 flight-tracker   # http://localhost:8080
+```
+
+That runs with simulated aircraft and no database. To keep data, or to show real aircraft, give it a Postgres through `DATABASE_URL`. A public site needs OpenSky's written licence, even if it earns nothing. [docs/LAUNCH.md](docs/LAUNCH.md) has the choices, the costs and the steps for Railway.
+
 ## Read more
 
 - [Spec](docs/SPEC.md): what it does, targets and limits
 - [Technical design](docs/TDD.md): architecture, data flow and every optimisation
 - [Plan](docs/PLAN.md): phases, and how the Claude harness is used
-- [Launch](docs/LAUNCH.md): how it goes online, what it costs and what to check first
 
 Data sources: [The OpenSky Network](https://opensky-network.org), [adsb.lol](https://adsb.lol) (ODbL), [Mictronics' aircraft database](https://github.com/Mictronics/aircraft-database) (ODC-By) and [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data) (CC0). Positions as described in Schäfer et al., "Bringing Up OpenSky: A Large-scale ADS-B Sensor Network for Research", IPSN 2014. Globe adapted from [Aceternity UI](https://ui.aceternity.com) and [three-globe](https://github.com/vasturiano/three-globe) (MIT). Aeroplane from [Maki](https://github.com/mapbox/maki) (CC0). Controls from [shadcn/ui](https://ui.shadcn.com).

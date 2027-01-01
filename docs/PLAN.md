@@ -10,7 +10,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** (done) | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
-| **6. Launch** (ready, not online) | A public URL | Your approval |
+| **6. Launch** (ready, not deployed by choice) | A container that can go online | It builds, starts and answers in CI |
 
 ## Phase 0: done
 
@@ -102,7 +102,9 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **To judge by eye**: how faint the aircraft are during an outage.
 
-## Phase 6: ready, waiting for approval
+## Phase 6: ready, and not deployed by choice
+
+Hosting isn't what this project is about, so it stays on your own computer for now. If that changes, the open points below are what is left.
 
 - [x] One container for everything: the API serves the page too, so there is no web server in between
 - [x] Page compressed once, when it is built. 460 KB instead of 557
@@ -114,7 +116,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [ ] Online with real aircraft, from adsb.lol or with a licence from OpenSky
 - [ ] Checked on a phone, in Safari and in Firefox, which needs the public address
 
-**Gate**: your approval, twice. Once for going online, and once for real aircraft.
+**Gate**: CI builds the container, starts it and gets the page and aircraft from it. Going online needs your approval, and real aircraft need it again.
 
 **Found on the way**: with 10,000 aircraft, the arrival of new positions can block the page for a little over 50 ms on a busy computer. Phase 4 had that too. [PERF.md](PERF.md#the-globe) has the numbers.
 
