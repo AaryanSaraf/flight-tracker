@@ -82,6 +82,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void server.close());
 }
 
-console.log(`Listening at ${await server.listen({ host: config.HOST, port: config.PORT })}`);
-// Online the daily schedule does this.
-if (!config.VERCEL) void refresh.run();
+// Not awaited. Vercel connects the server once this file has loaded, so waiting for that here would never end.
+void server.listen({ host: config.HOST, port: config.PORT }).then((address) => {
+  console.log(`Listening at ${address}`);
+  // Online the daily schedule does this.
+  if (!config.VERCEL) void refresh.run();
+});
