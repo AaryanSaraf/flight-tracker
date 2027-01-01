@@ -29,7 +29,7 @@ apps/api/src
   business/
     service/                combines modules to answer one use case
     modules/feed/           getting data: which provider, when to poll, what we can afford
-    modules/airspace/       the live picture: versions, encoding; tiles in phase 3
+    modules/airspace/       the live picture: versions, encoding
     modules/flights/        who an aircraft is: callsign, airline, route, path   (phase 4)
   data/                     Postgres and provider clients: read, create, update, delete
   main.ts                   builds every part and connects them
@@ -91,7 +91,7 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 
 10,000 aircraft make 160 KB before compression. As a comparison, adsb.lol's JSON measured 604 bytes per aircraft, or about 6 MB. Values are stored column by column (all latitudes, then all longitudes), because similar neighbours compress better and the GPU can read the columns directly.
 
-**Callsigns are not in this format.** The GPU doesn't need them, and they would add 8 bytes to the 16. Each version keeps its callsigns beside it, in the same order, for [the lookup](#5-finding-a-flight-flights).
+**Callsigns are not in this format.** The whole Earth is drawn without them, and they would add 8 bytes to the 16. Each version keeps its callsigns beside it, in the same order, as a file of its own: 8 letters each, which [the labels](#7-detail-where-you-look) and [the lookup](#5-finding-a-flight-flights) use.
 
 ### 3. Delivery
 
@@ -99,8 +99,8 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 | --- | --- | --- |
 | `GET /v1/live` returns `{ version, observedAt, nextUpdateAt, source }` | A few seconds, shared | The only thing that changes |
 | `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
-| `GET /v1/snapshots/:version/tiles/:tile` | One year, `immutable` | Extra detail for the area in view |
-| `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | The lookup that search and the list use |
+| `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels now, search and the list later |
+| `GET /land/:version/:tile.bin`, from the web app | One year, `immutable` | Finer land for the area in view |
 | `GET /v1/aircraft/:icao24` | Minutes, serve stale while refreshing | Changes rarely |
 
 `nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
@@ -111,7 +111,7 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 - **The GPU does the moving.** Position, heading, speed and time are uploaded once per update. The vertex shader moves each aircraft along its path every frame, so JavaScript does no work per aircraft per frame.
 - **No teleporting.** When an update arrives, each aircraft glides from its predicted position to the real one over about a second. JavaScript works out the corrections once per update, in [motion.ts](../apps/web/lib/motion.ts), and the GPU shrinks them to nothing. A correction of over 130 km is a wrong prediction, so that aircraft jumps.
 - **Old news fades.** After 4 minutes without a new position an aircraft starts to fade, and after 10 it stops. Aircraft on the ground are drawn faintly.
-- **One frame a second is enough when nothing else happens.** Even at the closest zoom, an airliner moves a tenth of a pixel in a second. Dragging, turning and gliding draw every frame.
+- **One frame a second is enough when nothing else happens.** Even at the closest zoom, an airliner moves a sixth of a pixel in a second. Dragging, turning and gliding draw every frame.
 - **React stays out of it.** Aircraft live in typed arrays, never in component state.
 
 The sums exist twice, in the shader and in `motion.ts`. A browser test flies one aircraft east and north and checks that the GPU draws it where it should be.
@@ -124,7 +124,7 @@ Search runs in the browser. The API sends one lookup per version, and every keys
 
 | Part | Size for 10,000 aircraft |
 | --- | --- |
-| Callsign, 8 characters | 80 KB |
+| Callsign, 8 characters. This part exists since phase 3 | 80 KB |
 | Origin and destination, as positions in the airport table. 0 means unknown | 40 KB |
 | Airports in use: codes, name, city | About 1,650 rows |
 | Airlines in use: codes, name | Not measured |
@@ -151,6 +151,23 @@ Without the airline table, that compressed to 92 KB in a test with 10,000 callsi
 - **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, and the view isn't zoomed in. From phase 4, also only when nothing is selected and no search is active. It is a plain function in [spin.ts](../apps/web/lib/spin.ts), so it is tested without a browser.
 - **No extra downloads.** It only turns at the opening zoom or further out, where the world snapshot is enough and no tiles are needed.
 
+### 7. Detail where you look
+
+Closer in, two things appear: callsigns beside the aircraft, and six more land dots for each old one. Both are requested up to a second before they are needed.
+
+**They are loaded differently, because their sizes differ.** The first plan was to send callsigns in tiles. Measured with 8,177 real aircraft, every callsign in the world is one file of 29 KB, and the tiles for one view would have been 20 requests for 21 KB. So callsigns are one file. The finer land is 315 KB and 64,442 dots, of which a view needs 40 to 100 KB, so land is what comes in tiles.
+
+- **Tiles** are bands of 15° of latitude, each cut into as many pieces as fit, so there are no slivers at the poles and nothing special about the date line. [tiles.ts](../apps/web/lib/tiles.ts)
+- **What is in view** is decided by the camera's view and the horizon together, for downloading and for drawing. Tiles nearest the middle come first. [view.ts](../apps/web/lib/view.ts)
+- **Looking ahead.** The camera's turning and zooming speed over the last 50 ms says where it will be in a second. Those tiles are requested too, at low priority. Not for visitors who asked their browser to save data.
+- **Cancelling.** A request for something that has been neither in view nor expected for 200 ms is cancelled. Without that moment of patience, a tile at the edge was asked for, cancelled and asked for again. [detail-loader.ts](../apps/web/lib/detail-loader.ts)
+- **The dots don't move.** The finer hexagon grid has a dot exactly where each coarse one is. Only the ones in between are downloaded, and they grow while the others shrink.
+- **Nothing is thrown away.** There are 108 land tiles in all, so a list that drops the least recently used would never have anything to do.
+
+**Labels never overlap.** For each label we work out once per update how far you can zoom out before it touches a more important one. The GPU compares that with the current zoom, so nothing is left to do per frame, and labels don't flicker while the globe turns. Aircraft in the air come before those on the ground. The work is spread over several frames, because in one go it blocked the page for 71 ms. [callsigns.ts](../apps/web/lib/callsigns.ts)
+
+**Turning slows down as you get closer**, or a small movement of the mouse would throw the view across a continent.
+
 ## The optimisation catalogue
 
 Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't help, it comes out again.
@@ -160,14 +177,14 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Technique | How it applies here | Phase |
 | --- | --- | --- |
 | **Polling** | Two kinds: upstream paced by budget, browser timed by `nextUpdateAt` | 1 |
-| **Caching** | Never-changing versioned files, then CDN, then browser, then an in-memory least-recently-used list of tiles | 1, 3 |
+| **Caching** | Never-changing versioned files, then CDN, then browser. A least-recently-used list of tiles turned out to have no use, see [above](#7-detail-where-you-look) | 1, 3 |
 | **Frustum culling** | See the note below | 3 |
-| **Predictive prefetching** | Work out where the drag or zoom will end from its speed and load those tiles first. Only from our own cache, **never upstream**. Off when the visitor has data saver on | 3 |
+| **Predictive prefetching** | Work out where the drag or zoom will end from its speed and load those tiles first. Only from our own files, **never upstream**. Off when the visitor has data saver on. **Done** | 3 |
 
 **Frustum culling needs a closer look.** three.js already skips objects outside the camera's view, but all aircraft are one object, so it either draws all or none. Testing 10,000 aircraft one by one in JavaScript would likely cost more than letting the GPU discard them. On a globe two other things matter more:
 
 1. **Horizon culling.** Half the aircraft are inside the view but behind the Earth. One dot product in the shader can skip them. **Tried and taken out**: with 10,000 aircraft it made no measurable difference on an M1. Try again if a phone struggles.
-2. **Culling the network, not the drawing.** The view and the horizon together say which tiles are visible, so only those are downloaded.
+2. **Culling the network, not the drawing.** The view and the horizon together say which tiles are visible, so only those are downloaded and drawn. **Done**, for the finer land.
 
 ### The ones that are easy to miss
 
@@ -178,7 +195,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Random delay on timers | Every browser asks in the same second | 1 |
 | Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time. **Done** | 2 |
 | Caching "not found" | Aircraft with no known type are looked up forever | 4 |
-| Cancelling outdated requests | A fast spin downloads tiles for places already passed | 3 |
+| Cancelling outdated requests | A fast spin downloads tiles for places already passed. **Done** | 3 |
 | Pausing when the tab is hidden | Background tabs keep polling, and coming back replays everything missed. **Done** | 2 |
 | Drawing only when something changed | A still globe drains the battery. A turning globe has to draw every frame, so this helps once it stops. **Done** | 2 |
 | Preparing land dots in advance | Computing them blocked loading for 325 ms, and land was one object per country (176) instead of one in total. **Done** | 2 |
@@ -187,7 +204,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Limiting pixel density to 2 | A 3x phone draws 2.25 times the pixels for no visible gain. **Done** | 0 |
 | Same-origin API | Cross-origin requests can need an extra round trip first. **Done** | 0 |
 | Freeing GPU memory | It isn't garbage collected. Each update brings new buffers, so the old ones are freed first. **Done** | 0, 2 |
-| Handling the date line and poles | Tiles and paths break at 180° | 3 |
+| Handling the date line and poles | Tiles and paths break at 180°. **Done** for tiles | 3, 4 |
 
 ### Not using, and what would change that
 
@@ -195,6 +212,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | --- | --- | --- |
 | WebSocket or server-sent events | Data changes every 16 to 96 s, and open connections can't be cached by a CDN | Updates come faster than about every 5 s |
 | Search on the server | Every keystroke would be a request, and the browser already needs the callsigns for the list | We search flights that aren't in the air |
+| Callsigns in tiles | All of them together are 29 KB, and a view's tiles would be 20 requests for 21 KB | Labels carry much more than a callsign |
 | Redis | One process holds one 160 KB snapshot | More than one API instance needs the same live state |
 | WebGPU | For many copies of one shape, it draws no faster than WebGL | We simulate on the GPU |
 | Storing every position | About 9 million rows a day | We build history playback |

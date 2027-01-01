@@ -1,9 +1,10 @@
-import { encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
+import { encodeCallsigns, encodeSnapshot, type SnapshotAircraft } from "@flight-tracker/contracts";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
  * Finds the aircraft-coloured pixels: how many, and where their middle is from the middle of the canvas.
- * Also counts the dark pixels, which are the Earth.
+ * Also counts the dark pixels, which are the Earth, those of the land dots, and the white ones of letters
+ * just to the right of the middle.
  */
 async function findAircraft(page: Page) {
   // Linux smooths text with coloured edges, some of them orange, so the control over the globe is covered.
@@ -15,11 +16,16 @@ async function findAircraft(page: Page) {
     const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
     context?.drawImage(image, 0, 0);
     const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
-    let [weight, x, y, count, earth] = [0, 0, 0, 0, 0];
+    let [weight, x, y, count, earth, land, letters] = [0, 0, 0, 0, 0, 0, 0];
     for (let i = 0; i < pixels.length; i += 4) {
-      if ((pixels[i] ?? 255) < 100) earth++;
+      const [red, green, blue] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
+      if (red < 100) earth++;
+      if (red > 110 && red < 200 && green > red) land++;
+      const right = ((i / 4) % image.width) - image.width / 2;
+      const down = Math.abs(Math.floor(i / 4 / image.width) - image.height / 2);
+      if (Math.min(red, green, blue) > 200 && right > 0 && right < 100 && down < 12) letters++;
       // Aircraft are the only orange thing. Their edges are mixed with the ocean, so they count for less.
-      const orange = (pixels[i] ?? 0) - (pixels[i + 2] ?? 0);
+      const orange = red - blue;
       if (orange < 20) continue;
       count++;
       weight += orange;
@@ -29,6 +35,8 @@ async function findAircraft(page: Page) {
     return {
       count,
       earth,
+      land,
+      letters,
       right: x / weight - (image.width - 1) / 2,
       down: y / weight - (image.height - 1) / 2,
     };
@@ -56,12 +64,37 @@ async function serve(page: Page, age: number, aircraft: Partial<SnapshotAircraft
       json: { version: observedAt, observedAt, nextUpdateAt: observedAt + 3_600, source: "simulated" },
     }),
   );
+  await page.route("**/api/v1/snapshots/*/callsigns", (route) =>
+    route.fulfill({
+      contentType: "application/octet-stream",
+      body: Buffer.from(encodeCallsigns(["TEST123"])),
+    }),
+  );
   await page.route("**/api/v1/snapshots/*/world", (route) =>
     route.fulfill({
       contentType: "application/octet-stream",
       body: Buffer.from(encodeSnapshot(observedAt, [one])),
     }),
   );
+}
+
+/** Holds back every answer to these requests until it is called. */
+async function hold(page: Page, url: string | RegExp) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    await released;
+    // The page may have cancelled it in the meantime.
+    await route.fallback().catch(() => {});
+  });
+  return release;
+}
+
+async function zoomIn(page: Page) {
+  const globe = page.getByRole("application", { name: /globe/i });
+  for (let i = 0; i < 80; i++) await globe.press("+");
 }
 
 test.describe("with one aircraft, and the globe still", () => {
@@ -111,6 +144,63 @@ test.describe("with one aircraft, and the globe still", () => {
     const { count } = await findAircraft(page);
     for (let i = 0; i < 15; i++) await globe.press("+");
     await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(count * 2);
+  });
+});
+
+test.describe("looking closer", () => {
+  test.use({ contextOptions: { reducedMotion: "reduce" } });
+  const middle = (Math.atan2(140, 225) * 180) / Math.PI;
+
+  test("callsigns appear beside the aircraft, and aren't downloaded before", async ({ page }) => {
+    await serve(page, 0, { latitude: middle });
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/callsigns")) asked.push(request.url());
+    });
+    const release = await hold(page, "**/callsigns");
+    await page.goto("/");
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+    expect(asked).toEqual([]);
+
+    await zoomIn(page);
+    await expect.poll(() => asked.length).toBe(1);
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(100);
+    expect((await findAircraft(page)).letters).toBe(0);
+    release();
+    await expect.poll(async () => (await findAircraft(page)).letters).toBeGreaterThan(50);
+  });
+
+  test("finer land appears where you look, and a fast spin cancels what it has passed", async ({ page }) => {
+    await serve(page, 0, { latitude: -middle, longitude: 180 });
+    const land = { asked: 0, cancelled: 0 };
+    page.on("request", (request) => {
+      if (request.url().includes("/land/")) land.asked++;
+    });
+    page.on("requestfailed", (request) => {
+      if (request.url().includes("/land/")) land.cancelled++;
+    });
+    const release = await hold(page, "**/land/**");
+    await page.goto("/");
+    await expect.poll(async () => (await findAircraft(page)).earth).toBeGreaterThan(100_000);
+    expect(land.asked).toBe(0);
+
+    await zoomIn(page);
+    await expect.poll(() => land.asked).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    const { cancelled } = land;
+    // From Algeria to the Red Sea.
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.move(1_200, 480);
+      await page.mouse.down();
+      await page.mouse.move(200, 480, { steps: 10 });
+      await page.mouse.up();
+    }
+    await expect.poll(() => land.cancelled).toBeGreaterThan(cancelled);
+
+    await page.waitForTimeout(1_000);
+    const before = (await findAircraft(page)).land;
+    release();
+    await expect.poll(async () => (await findAircraft(page)).land).toBeGreaterThan(before * 3);
   });
 });
 

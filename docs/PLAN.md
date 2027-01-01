@@ -7,7 +7,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **0. Setup** (done) | Globe on a page, connected through every layer to Postgres | All checks pass from a clean copy |
 | **1. Live feed** (done) | An API serving the world's aircraft within budget | A simulated 24 hours stays within 3,600 credits. 1,000 viewers cause no more upstream calls than 1 |
 | **2. Aircraft on the globe** (done) | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
-| **3. Detail where you look** | Extra detail for the visible area, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
+| **3. Detail where you look** (done) | Callsigns and finer land where you zoom in, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
 | **6. Launch** | A public URL | Your approval |
@@ -52,13 +52,27 @@ Each phase ends with something you can see working, and a gate that has to pass 
 
 **To judge by eye**: the spin speeds, the size and colour of the aircraft, and the opening view.
 
+## Phase 3: done
+
+- [x] Callsigns beside the aircraft when you zoom in, never overlapping. One file per version, because measuring showed that tiles would save nothing
+- [x] Finer land in tiles, 7 times as many dots, and a closer zoom
+- [x] Looking a second ahead, and cancelling what is no longer wanted
+- [x] Turning that slows down close to the ground
+- [x] Globe turns twice as fast as in phase 2
+
+**Gate**: both halves pass. A browser test spins the globe and sees old requests cancelled. In a scripted session on a connection with 100 ms delay, 95% of the land tiles were there before they came into view, and none without looking ahead. [PERF.md](PERF.md) has the numbers.
+
+**Not checked**: the same devices as in phase 2, and a real slow connection.
+
+**To judge by eye**: how soon labels appear, and how many.
+
 ## Phase 4: what is known already
 
 The rest is planned when phase 3 is finished. Search needs these, in order. **H** suits an unattended harness run, **you + Claude** needs a decision or an eye:
 
 1. **H** Daily import of adsb.lol's route and airport files, and an airline table. Tested with a small recorded sample
 2. **H** Turning typed text into matches: callsigns, flight numbers, airlines, airports. Tested with shared airline codes and leading zeros
-3. **H** Callsign lookup format in `packages/contracts`, and its endpoint
+3. **H** Routes, airports and airlines added to the callsign lookup, which exists since phase 3
 4. **you + Claude** Search box, fading, and the from, to or either choice
 
 ## Later phases

@@ -7,7 +7,7 @@ This is a learning and portfolio project. Performance work is a goal in itself, 
 ## What a visitor can do
 
 1. See aircraft worldwide moving smoothly, not jumping at each update.
-2. Rotate and zoom the globe without stutter.
+2. Rotate and zoom the globe without stutter. Closer in, callsigns appear beside the aircraft and the land gets finer.
 3. Select an aircraft, on the globe or from a list, and see callsign, airline, type, altitude, speed, route and progress.
 4. Search by callsign, flight number, airline or airport, in one box.
 5. Tell how old the data is, and that it is stale if the source is down.

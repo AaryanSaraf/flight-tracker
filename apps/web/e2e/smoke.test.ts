@@ -34,5 +34,9 @@ test("the page shows the API's aircraft on the globe", async ({ page, request })
     }, "share of dark pixels at the centre of the canvas")
     .toBeGreaterThan(0.3);
 
+  const { version } = await (await request.get("/api/v1/live")).json();
+  const callsigns = await request.get(`/api/v1/snapshots/${version}/callsigns`);
+  expect((await callsigns.body()).toString()).toMatch(/^[A-Z0-9 ]{40000}$/);
+
   expect(errors).toEqual([]);
 });
