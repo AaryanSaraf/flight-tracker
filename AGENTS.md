@@ -5,7 +5,7 @@
 - `apps/web/`: Next.js frontend. The globe is `components/ui/globe.tsx`
 - `apps/api/src/controller/`: HTTP only
 - `apps/api/src/business/service/`: combines modules into use cases
-- `apps/api/src/business/modules/`: `feed` today; `airspace` and `flights` later
+- `apps/api/src/business/modules/`: `feed` (when to poll) and `airspace` (versions) today; `flights` later
 - `apps/api/src/data/`: Postgres and provider clients
 - `packages/contracts/`: shapes shared by web and API
 - `docs/`: `SPEC.md` (what), `TDD.md` (how and why), `PLAN.md` (order)
@@ -23,6 +23,7 @@
 
 ## Good to know
 
+- The API uses simulated aircraft unless `POSITION_PROVIDER=opensky`. Real polls cost credits: 4 each, 4,000 a day.
 - The API runs TypeScript directly in Node, with no build step. Imports need the `.ts` ending, and enums and parameter properties don't work.
 - `pnpm test:db` and `pnpm e2e` need `pnpm db:up`.
 - Don't re-run `shadcn add @aceternity/globe-demo`: it overwrites our globe and installs an incompatible alpha.

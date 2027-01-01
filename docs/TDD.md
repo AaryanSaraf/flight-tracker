@@ -18,7 +18,7 @@ So the two sides are cut apart:
 - **Delivery**: each update becomes a file that never changes, so caches serve it, not us.
 - **Motion**: the browser works out where each aircraft is between updates from its speed and heading.
 
-Why 96 seconds is fine: 4,000 credits less a 10% reserve buys 900 polls a day. An airliner at 480 knots covers 24 km in 96 s, which is about 1 pixel on the default view (the globe is 622 px across). Zoomed in, it is many pixels, which is why motion is predicted in the browser.
+Why 96 seconds is fine: 4,000 credits less 400 held back buys 900 polls a day. An airliner at 480 knots covers 24 km in 96 s, which is about 1 pixel on the default view (the globe is 622 px across). Zoomed in, it is many pixels, which is why motion is predicted in the browser.
 
 ## Layers and modules
 
@@ -29,7 +29,7 @@ apps/api/src
   business/
     service/                combines modules to answer one use case
     modules/feed/           getting data: which provider, when to poll, what we can afford
-    modules/airspace/       the live picture: versions, encoding, tiles          (phase 1)
+    modules/airspace/       the live picture: versions, encoding; tiles in phase 3
     modules/flights/        who an aircraft is: callsign, airline, route, path   (phase 4)
   data/                     Postgres and provider clients: read, create, update, delete
   main.ts                   builds every part and connects them
@@ -51,12 +51,15 @@ This is your second diagram, top to bottom. For the third, I read `service` as t
 
 ### 1. Polling upstream (`feed`)
 
-`pollDelaySeconds` spreads the credits left over the time left. It corrects itself: if nobody watched for 20 hours, the remaining 4 hours can poll every 16 s instead of 96. It exists already, in [poll-delay.ts](../apps/api/src/business/modules/feed/poll-delay.ts).
+`pollDelaySeconds` spreads the credits left over the time left. It corrects itself: if nobody watched for 20 hours, the remaining 4 hours can poll every 16 s instead of 96. The pace is in [poll-delay.ts](../apps/api/src/business/modules/feed/poll-delay.ts), and everything below is in [poller.ts](../apps/api/src/business/modules/feed/poller.ts).
 
 - **Stop when nobody is watching.** No request for the current version in 5 minutes means no polling. The next visitor gets the last snapshot with its age and wakes the poller, which still polls only when the budget allows.
 - **Trust the provider's count.** `X-Rate-Limit-Remaining` replaces our own estimate after every response.
-- **One poller.** With several API instances, a Postgres advisory lock picks who polls.
-- **On failure**: wait longer each time with random variation, then stop calling for a while (a circuit breaker). A 429 waits exactly as long as `X-Rate-Limit-Retry-After-Seconds` says. Viewers keep the last snapshot and see its age.
+- **Hold back a fixed 400 credits**, not a share of what is left. A share shrinks with every poll, and a simulated day spent 3,992 credits that way.
+- **Learn when credits come back.** OpenSky says "daily" but not when. We assume midnight UTC until the count jumps up or a 429 tells us, and look once an hour even with nothing to spare.
+- **Remember across restarts.** The last poll is stored, so restarting over and over can't spend credits.
+- **One poller.** We run one API process. Before there is a second, a Postgres advisory lock has to pick who polls. Until then two would still stay within the allowance, because both follow the provider's count.
+- **On failure**: wait 10 s, then twice as long each time up to 10 minutes, with random variation. Never sooner than the budget allows. A 429 waits exactly as long as `X-Rate-Limit-Retry-After-Seconds` says. Viewers keep the last snapshot and see its age.
 - **Tokens** last 30 minutes. Refresh shortly before expiry, and share one refresh between callers.
 
 **Providers** share one interface:
@@ -71,7 +74,9 @@ adsb.lol can't replace OpenSky worldwide: covering the Earth in circles that siz
 
 ### 2. Building an update (`airspace`)
 
-Each poll produces a numbered version, encoded once in a compact binary format: 16 bytes per aircraft.
+Each poll produces a version, encoded once in a compact binary format: 16 bytes per aircraft. Its number is the time of observation, because a counter would start again after a restart and caches would serve the wrong picture. The last 5 stay available.
+
+Aircraft whose position is over 255 seconds old are left out. In one real snapshot that was 190 of 5,201, the oldest by 4 hours.
 
 | Field | Bytes | Precision |
 | --- | --- | --- |
@@ -92,7 +97,7 @@ Each poll produces a numbered version, encoded once in a compact binary format: 
 
 | Request | Caching | Why |
 | --- | --- | --- |
-| `GET /v1/live` returns `{ version, observedAt, nextUpdateAt }` | A few seconds, shared | The only thing that changes |
+| `GET /v1/live` returns `{ version, observedAt, nextUpdateAt, source }` | A few seconds, shared | The only thing that changes |
 | `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
 | `GET /v1/snapshots/:version/tiles/:tile` | One year, `immutable` | Extra detail for the area in view |
 | `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | The lookup that search and the list use |
@@ -196,7 +201,7 @@ Postgres holds what is slow to fetch or must survive a restart. Tables are added
 | Table | Purpose | Phase |
 | --- | --- | --- |
 | `poll` | Each poll: time, provider, credits left, aircraft count, duration | 1 |
-| `snapshot` | The latest one only, with its callsigns, so a restart isn't empty and doesn't spend credits | 1 |
+| `snapshot` | The latest one from each source, with its callsigns, so a restart isn't empty and doesn't spend credits | 1 |
 | `aircraft` | Type and registration, including "not found", with the date fetched | 4 |
 | `route` | Airports by callsign, replaced once a day from adsb.lol's file | 4 |
 | `airport`, `airline` | Codes, names and cities, for the lookup | 4 |
@@ -216,9 +221,9 @@ It started as Aceternity's globe. What we changed, and why:
 
 | Risk | What we know | What we do |
 | --- | --- | --- |
-| **OpenSky is unreachable from the development network** | On 2026-12-31 every connection from this Mac timed out, while six public probes in other countries connected. The cause is unknown | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
+| OpenSky is unreachable from some networks | With a VPN on, every connection from the development Mac timed out. Without it, all of them worked | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
 | OpenSky refuses the hosting provider's address | Not confirmed either way | Same test. The poller can run somewhere else and push snapshots |
 | Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
 | Routes missing or wrong | All three samples were found, one only after dropping leading zeros. The share of live aircraft with a route is not measured | Hide the section when unknown, and label airport searches "flights with a known route" |
 | Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
-| 10,000 aircraft is an assumption | Not measured, since OpenSky was unreachable | Record real counts in phase 1 |
+| 10,000 aircraft is a guess at the peak | Four snapshots had 5,253 to 5,260, all between 08:55 and 09:18 UTC on 2027-01-01, a public holiday. About 5,000 were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |

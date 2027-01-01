@@ -5,7 +5,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | Phase | You end up with | Gate |
 | --- | --- | --- |
 | **0. Setup** (done) | Globe on a page, connected through every layer to Postgres | All checks pass from a clean copy |
-| **1. Live feed** | An API serving the world's aircraft within budget | A simulated 24 hours stays within 3,600 credits. 1,000 viewers cause no more upstream calls than 1 |
+| **1. Live feed** (done) | An API serving the world's aircraft within budget | A simulated 24 hours stays within 3,600 credits. 1,000 viewers cause no more upstream calls than 1 |
 | **2. Aircraft on the globe** | 10,000 aircraft moving smoothly on a globe that turns by itself | 95% of frames within 16.7 ms on a real GPU. Longest block while loading 50 ms or less |
 | **3. Detail where you look** | Extra detail for the visible area, loaded before you get there | Fast spins cancel old requests. Prefetch hit rate recorded |
 | **4. Flight details** | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
@@ -22,20 +22,18 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [x] CI workflow, which has not run yet because there is no GitHub repository
 - [x] Harness configured, and its sandbox tested against this project
 
-## Phase 1: live feed
+## Phase 1: done
 
-In order. **H** suits an unattended harness run, **you + Claude** needs credentials or a decision.
+- [x] Shared interface for position sources: `simulated`, `opensky` and `adsblol`, tested with recorded responses
+- [x] Binary snapshot format in `packages/contracts`
+- [x] Poller: paced by the credits left, stops when nobody watches, backs off after failures, survives restarts
+- [x] `airspace` module, with `/v1/live` and `/v1/snapshots/:version/world`
+- [x] `poll` and `snapshot` tables, and a warm start
+- [x] Run against the real OpenSky, including a restart. [PERF.md](PERF.md) has the sizes
 
-1. **H** `simulated` provider: same seed and time, same aircraft, with callsigns
-2. **H** Binary snapshot format in `packages/contracts`, tested by encoding and decoding random aircraft
-3. **H** Poll scheduler: budget, waiting longer after failures, stopping when nobody watches. Tested with a fake clock
-4. **you + Claude** `opensky` client: sign-in, credit headers, error handling. Recorded responses for tests
-5. **H** `adsblol` client, from a recorded response
-6. **you + Claude** `airspace` module and the `/v1/live` and `/v1/snapshots` endpoints. Keep each version's callsigns, which phase 4 needs
-7. **H** `poll` and `snapshot` tables, and a warm start after a restart, callsigns included
-8. **you + Claude** Record real aircraft counts and sizes, and correct the design's assumptions
+**Gate**: a simulated day of constant viewing uses 3,596 credits, and 1,000 viewers cause the same polls as 1. Both are tests, in `poller.test.ts` and `live.test.ts`.
 
-1, 2 and 3 don't depend on each other. 4 needs an OpenSky account.
+**Not known yet**: when OpenSky refills credits, and how many aircraft fly at the busiest hour. The poller learns the first, and the `poll` table records the second.
 
 ## Phase 2: aircraft on the globe
 
@@ -50,7 +48,7 @@ Do this one together: the results have to be judged by eye and on a real GPU.
 
 ## Phase 4: what is known already
 
-The rest is planned when phase 3 is finished. Search needs these, in order:
+The rest is planned when phase 3 is finished. Search needs these, in order. **H** suits an unattended harness run, **you + Claude** needs a decision or an eye:
 
 1. **H** Daily import of adsb.lol's route and airport files, and an airline table. Tested with a small recorded sample
 2. **H** Turning typed text into matches: callsigns, flight numbers, airlines, airports. Tested with shared airline codes and leading zeros
@@ -101,6 +99,4 @@ A task that depends on another waits until you merge the first one, so expect to
 
 ## Open questions for you
 
-1. **Can you reach OpenSky?** Open https://opensky-network.org on another network, such as a phone hotspot. This Mac couldn't connect.
-2. **Do you have an OpenSky account?** Phase 1 step 4 needs an API client from your account page. Without one the budget is 400 credits a day, or one update every 16 minutes.
-3. **Where will it run?** Decide after testing OpenSky from the provider.
+1. **Where will it run?** Decide after testing OpenSky from the provider, since it may refuse some networks.

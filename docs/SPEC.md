@@ -62,13 +62,13 @@ Measured on the production build. "Today" was measured on 2026-12-31 on this Mac
 
 | What | Target | Today |
 | --- | --- | --- |
-| Upstream calls caused by one more viewer | 0 | 0, no feed yet |
-| Credits used per day | 3,600 or less | none |
+| Upstream calls caused by one more viewer | 0 | 0, tested with 1 and 1,000 viewers |
+| Credits used per day | 3,600 or less | 3,596 in a simulated day of constant viewing |
 | Frame time with 10,000 aircraft, 95th percentile, on a mid-range laptop | 16.7 ms or less | not measured |
 | JavaScript run on the main thread per frame for aircraft movement | none | none |
 | Longest main-thread block while loading | 50 ms or less | 321 ms |
 | Page download, compressed | 600 KB or less | 945 KB |
-| One world update, compressed | 150 KB or less | none |
+| One world update, compressed | 150 KB or less | 65 KB, with 5,094 real aircraft |
 | One callsign lookup, compressed | 100 KB or less | 92 KB, estimated from 10,000 real callsigns and routes |
 | Requests one API process handles | 1,000 per second, 95th percentile under 50 ms | not measured |
 

@@ -2,7 +2,7 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 0. The globe, API and database are connected. There are no aircraft yet.
+**Status**: phase 1. The API serves the world's aircraft, live or simulated. The globe doesn't draw them yet.
 
 ## Run it
 
@@ -15,6 +15,8 @@ pnpm dev        # http://localhost:3000, API on port 4000
 ```
 
 The page should say "API connected, database up".
+
+Aircraft are simulated by default. For real ones, copy `.env.example` to `.env`, add your OpenSky credentials and set `POSITION_PROVIDER=opensky`. See what the API serves at http://localhost:4000/v1/live.
 
 ## Check it
 
