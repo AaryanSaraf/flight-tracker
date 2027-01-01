@@ -100,7 +100,7 @@ export async function serve(page: Page, age: number, { aircraft, flights, detail
   );
   await page.route("**/api/v1/aircraft/*", (route) =>
     details
-      ? route.fulfill({ json: { registration: null, type: null, path: [], ...details } })
+      ? route.fulfill({ json: { registration: null, type: null, path: [], stops: [], ...details } })
       : route.fulfill({ status: 404, json: { message: "Nothing is known about this aircraft" } }),
   );
 }
@@ -117,4 +117,13 @@ export async function hold(page: Page, url: string | RegExp) {
     await route.fallback().catch(() => {});
   });
   return release;
+}
+
+/** All the way, in one go. Key by key it takes a slow machine so long that the page sees many short zooms. */
+export async function zoomIn(page: Page) {
+  const globe = page.getByRole("application", { name: /globe/i });
+  await globe.evaluate((element) => {
+    for (let i = 0; i < 80; i++)
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true }));
+  });
 }

@@ -6,6 +6,7 @@ import { createBookLoader } from "@/lib/book-loader";
 import { type Flight, flightAt, indexOfAddress, toIcao24 } from "@/lib/flight-book";
 import { type Point, pointAt } from "@/lib/great-circle";
 import { createLiveFeed } from "@/lib/live-feed";
+import { restOfRoute } from "@/lib/rest-of-route";
 import type { Filter } from "@/lib/search";
 import { FeedStatus } from "./feed-status";
 import { FlightPanel } from "./flight-panel";
@@ -93,7 +94,13 @@ export function Tracker() {
   }, [book, selected]);
   const details = useAircraftDetails(selected, latest?.live.version);
   const route = useMemo(
-    () => flight && { from: flight.from, to: flight.to, path: details?.path ?? [] },
+    () =>
+      flight && {
+        from: flight.from,
+        to: flight.to,
+        path: details?.path ?? [],
+        rest: restOfRoute(details?.stops ?? [], flight.from, flight.to),
+      },
     [flight, details],
   );
 

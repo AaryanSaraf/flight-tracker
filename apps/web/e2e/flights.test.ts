@@ -1,6 +1,6 @@
-import type { Airport } from "@flight-tracker/contracts";
+import { type Airport, aircraftAt, readSnapshot } from "@flight-tracker/contracts";
 import { expect, type Page, test } from "@playwright/test";
-import { findAircraft, type Sky, serve } from "./support.ts";
+import { findAircraft, type Sky, serve, zoomIn } from "./support.ts";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -131,6 +131,105 @@ test("choosing an airline fades all others, until the search is cleared", async 
 test("an aircraft that is no longer there says so", async ({ page }) => {
   await open(page, "/?aircraft=ffffff");
   await expect(card(page, "FFFFFF")).toContainText("no longer in the picture");
+});
+
+/** How light each pixel is, from 0 to 255, going up from the middle of the globe and a little to both sides. */
+async function lightAbove(page: Page, from: number, to: number, across = 0) {
+  const [x, y] = await middleOf(page);
+  const clip = { x: Math.round(x + across) - 2, y: Math.round(y) - to, width: 4, height: to - from };
+  const png = (await page.screenshot({ clip })).toString("base64");
+  return page.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    context?.drawImage(image, 0, 0);
+    const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
+    return Array.from({ length: image.height }, (_, row) =>
+      Math.max(...Array.from({ length: image.width }, (_, i) => pixels[4 * (row * image.width + i)] ?? 0)),
+    );
+  }, png);
+}
+
+test.describe("with a stopover, in the middle of the Atlantic", () => {
+  // Nothing else is drawn on the ocean. The flight goes north, which is straight up on the screen.
+  const west = -35;
+  const [south, north, beyond] = [
+    airport("AAA", "Southtown", 10, west),
+    airport("BBB", "Northtown", 55, west),
+    airport("CCC", "Westtown", MIDDLE, west - 25),
+  ];
+  const sky = (stops: Airport[]): Sky => ({
+    aircraft: [{ icao24: "000001", callsign: "UAE412", latitude: MIDDLE, longitude: west }],
+    flights: { airports: [south, north], from: [0], to: [1] },
+    details: { stops },
+  });
+  /** Pixels from the middle of the globe to an airport 25° west of it. */
+  const toTheWest = async (page: Page) => {
+    const height = (await page.locator("canvas").boundingBox())?.height ?? 0;
+    const turn = (25 * Math.PI) / 180;
+    const level = Math.cos((MIDDLE * Math.PI) / 180);
+    const closer = 1 - level ** 2 * (1 - Math.cos(turn));
+    const unitsAway = 265 - 100.4 * closer;
+    return (-100.4 * level * Math.sin(turn) * height) / (2 * unitsAway * Math.tan((25 * Math.PI) / 180));
+  };
+  const openFlight = async (page: Page, stops: Airport[]) => {
+    await serve(page, 0, sky(stops));
+    await page.goto("/?aircraft=000001");
+    await expect(card(page, "UAE412")).toContainText("Northtown");
+    // Until the globe is there, the light page would count as light pixels.
+    await expect.poll(async () => (await findAircraft(page)).earth).toBeGreaterThan(100_000);
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+  };
+
+  test("the route is dotted, close up too", async ({ page }) => {
+    await openFlight(page, [south, north]);
+    const dots = async () => {
+      const light = await lightAbove(page, 35, 125);
+      return light.filter((one, i) => one > 120 && (light[i - 1] ?? 0) <= 120).length;
+    };
+    // One every 6 to 12 pixels.
+    await expect.poll(dots).toBeGreaterThanOrEqual(7);
+    expect(await dots()).toBeLessThanOrEqual(15);
+    await zoomIn(page);
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(100);
+    await expect.poll(dots).toBeGreaterThanOrEqual(7);
+    expect(await dots()).toBeLessThanOrEqual(15);
+  });
+
+  test("the card names it, and the globe shows it", async ({ page }) => {
+    await openFlight(page, [south, north, beyond]);
+    await expect(card(page, "UAE412")).toContainText("Continues to Westtown (CCC)");
+    await expect(card(page, "UAE412")).not.toContainText("Came from");
+    await expect.poll(async () => Math.max(...(await markOf(page)))).toBeGreaterThan(200);
+  });
+
+  test("without one, nothing is added", async ({ page }) => {
+    await openFlight(page, [south, north]);
+    await expect.poll(async () => Math.max(...(await lightAbove(page, 35, 125)))).toBeGreaterThan(120);
+    await expect(card(page, "UAE412")).not.toContainText(/Continues|Came from/);
+    expect(Math.max(...(await markOf(page)))).toBeLessThan(100);
+  });
+
+  /** The pixels where the third airport is. */
+  async function markOf(page: Page) {
+    return lightAbove(page, -20, 40, await toTheWest(page));
+  }
+});
+
+test("aircraft on the ground are left out", async ({ page }) => {
+  // From the real API, whose invented aircraft have these 5,000 addresses. Some are always at an airport.
+  const world = page.waitForResponse("**/api/v1/snapshots/*/world");
+  await page.goto("/");
+  const snapshot = readSnapshot(Uint8Array.from(await (await world).body()).buffer);
+  const shown = Array.from({ length: snapshot.count }, (_, i) => aircraftAt(snapshot, i));
+  expect(shown.filter(({ onGround }) => onGround)).toEqual([]);
+  const addresses = new Set(shown.map(({ icao24 }) => icao24));
+  const landed = Array.from({ length: 5_000 }, (_, i) => (0x100000 + i).toString(16)).find(
+    (icao24) => !addresses.has(icao24),
+  );
+  await expect(page.getByText(`${shown.length.toLocaleString("en")} simulated aircraft`)).toBeVisible();
+
+  await page.goto(`/?aircraft=${landed}`);
+  await expect(page.getByRole("region", { name: /^Flight / })).toContainText("It may have landed");
 });
 
 test("when nothing matches, the box says what else to try", async ({ page }) => {

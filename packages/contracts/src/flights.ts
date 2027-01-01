@@ -43,6 +43,8 @@ export const aircraftDetailsSchema = z.object({
   type: z.string().nullable(),
   /** Where we have seen it on this flight, oldest first, as latitude and longitude. */
   path: z.array(z.tuple([z.number(), z.number()])),
+  /** Every airport its flight calls at, in order. Usually two, and none if the route isn't known. */
+  stops: z.array(airportSchema),
 });
 
 export type AircraftDetails = z.infer<typeof aircraftDetailsSchema>;

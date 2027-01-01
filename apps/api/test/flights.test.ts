@@ -1,4 +1,5 @@
 import {
+  type Airport,
   aircraftDetailsSchema,
   type FlightTable,
   flightTableSchema,
@@ -8,17 +9,28 @@ import {
 } from "@flight-tracker/contracts";
 import { expect, test } from "vitest";
 import type { Directory } from "../src/data/directory.ts";
-import { createSimulatedDirectory } from "../src/data/providers/simulated.ts";
+import type { ReportedAircraft } from "../src/data/position-provider.ts";
+import { createSimulated, createSimulatedDirectory } from "../src/data/providers/simulated.ts";
 import { createTestApi } from "./support/api.ts";
 
 const COUNT = 50;
 
 /** An API with its first picture, whose directory also counts how often it is asked for routes. */
-async function start(changes: (directory: Directory) => Partial<Directory> = () => ({})) {
+async function start(
+  changes: (directory: Directory) => Partial<Directory> = () => ({}),
+  aircraft?: ReportedAircraft[],
+) {
   const asked = { routes: 0 };
   const simulated = createSimulatedDirectory({ count: COUNT });
   const changed = { ...simulated, ...changes(simulated) };
+  const provider = createSimulated({ count: COUNT });
   const server = await createTestApi({
+    provider: aircraft
+      ? {
+          ...provider,
+          fetchPositions: async (signal) => ({ ...(await provider.fetchPositions(signal)), aircraft }),
+        }
+      : provider,
     directory: {
       ...changed,
       routes(callsigns) {
@@ -87,6 +99,45 @@ test("one aircraft: what it is, and where it has been", async () => {
   const details = aircraftDetailsSchema.parse(response.json());
   expect(details).toMatchObject({ registration: "SIM-1", type: expect.any(String) });
   expect(details.path).toHaveLength(1);
+});
+
+test("one aircraft: every airport its flight calls at, unless it can't be on that route", async () => {
+  const airport = (icao: string, latitude: number, longitude: number): Airport => ({
+    icao,
+    iata: null,
+    name: icao,
+    city: icao,
+    latitude,
+    longitude,
+  });
+  const airports = [
+    airport("OMDB", 25.25, 55.36),
+    airport("YSSY", -33.95, 151.18),
+    airport("NZCH", -43.49, 172.53),
+  ];
+  const overTheOcean = { latitude: 5, longitude: 95, groundSpeedKnots: 480, altitudeFeet: 35_000 };
+  const plane = { ...overTheOcean, climbFeetPerMinute: 0, positionAgeSeconds: 0, onGround: false };
+  const { server } = await start(
+    () => ({
+      airports: async (codes) => airports.filter(({ icao }) => codes.includes(icao)),
+      routes: async (callsigns) =>
+        new Map(callsigns.map((callsign) => [callsign, ["OMDB", "YSSY", "NZCH"]] as const)),
+    }),
+    [
+      { ...plane, icao24: "000001", callsign: "UAE412", headingDegrees: 130 },
+      { ...plane, icao24: "000002", callsign: "UAE413", headingDegrees: 310 },
+      { ...plane, icao24: "000003", callsign: "", headingDegrees: 130 },
+      { ...plane, icao24: "000004", callsign: "UAE412", headingDegrees: 130, onGround: true },
+    ],
+  );
+  const stops = async (icao24: string) =>
+    aircraftDetailsSchema
+      .parse((await server.inject(`/v1/aircraft/${icao24}`)).json())
+      .stops.map(({ icao }) => icao);
+  expect(await stops("000001")).toEqual(["OMDB", "YSSY", "NZCH"]);
+  expect(await stops("000002"), "flies the other way").toEqual([]);
+  expect(await stops("000003"), "sends no callsign").toEqual([]);
+  expect(await stops("000004"), "has landed").toEqual([]);
 });
 
 test("an unknown aircraft is a cached answer too, and nonsense never reaches the database", async () => {

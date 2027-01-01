@@ -4,10 +4,13 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { kilometresBetween, type Point, pointAt, shortestWay } from "@/lib/great-circle";
+import type { RestOfRoute } from "@/lib/rest-of-route";
 import { FLYING_RADIUS } from "./aircraft-pose";
 import { EARTH_RADIUS } from "./earth";
 
-const COLORS = { flown: "#e3a688", planned: "#f6f4ef", airport: "#ffe3b8", chip: "#101816", ink: "#f6f4ef" };
+const COLORS = { flown: "#e3a688", airport: "#ffe3b8", chip: "#101816", ink: "#f6f4ef" };
+const LEG = { dotted: true, width: 4, opacity: 0.9 };
+const OTHER_LEG = { ...LEG, opacity: 0.45 };
 /** An airliner moves a third of a pixel in this time at the closest zoom. */
 const REDRAW_SECONDS = 1;
 /** Closer to the airport than this, a path starts at its runway. */
@@ -19,19 +22,40 @@ export type Route = {
   from: Airport | null;
   to: Airport | null;
   path: AircraftDetails["path"];
+  /** Of a flight with stops. */
+  rest: RestOfRoute;
 };
 
-function createLine(color: string, dashed: boolean) {
+const DASHES = "if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard;";
+/**
+ * Round dots as wide as the line, 1.5 to 3 widths apart. The material's own dashes have a length on the ground,
+ * so they turn into long stripes closer in. These are measured on the screen, and look the same at every zoom
+ * and from every side. Between them the distance only doubles or halves, so half of them always stay in place.
+ */
+const DOTS = /* glsl */ `
+  // How much of half the line's width one pixel is, and how much of the way that half width covers.
+  float pixel = length(vec2(dFdx(vUv.x), dFdy(vUv.x)));
+  float halfWidth = length(vec2(dFdx(vLineDistance), dFdy(vLineDistance))) / pixel;
+  // Where two pieces of the line meet, the distance stands still.
+  if (halfWidth < 1e-4) discard;
+  float every = exp2(ceil(log2(3.0 * halfWidth)));
+  float along = (mod(vLineDistance + 0.5 * every, every) - 0.5 * every) / halfWidth;
+  alpha *= 1.0 - smoothstep(1.0 - pixel, 1.0, length(vec2(vUv.x, along)));
+`;
+
+function createLine(color: string, { dotted = false, width = 2, opacity = 1 } = {}) {
   const material = new LineMaterial({
     color,
-    linewidth: dashed ? 1.25 : 2,
-    dashed,
-    dashSize: 1,
-    gapSize: 1,
+    linewidth: width,
+    dashed: dotted,
     transparent: true,
-    opacity: dashed ? 0.7 : 1,
+    opacity,
     depthWrite: false,
   });
+  if (dotted) {
+    if (!material.fragmentShader.includes(DASHES)) throw new Error("This three.js draws dashes differently");
+    material.fragmentShader = material.fragmentShader.replace(DASHES, DOTS);
+  }
   const line = new Line2(new LineGeometry(), material);
   line.frustumCulled = false;
   line.visible = false;
@@ -44,7 +68,7 @@ function createLine(color: string, dashed: boolean) {
       line.geometry.dispose();
       line.geometry = new LineGeometry();
       line.geometry.setPositions(points.flatMap((point) => point.map((axis) => axis * FLYING_RADIUS)));
-      if (dashed) line.computeLineDistances();
+      if (dotted) line.computeLineDistances();
     },
     dispose() {
       line.geometry.dispose();
@@ -52,6 +76,10 @@ function createLine(color: string, dashed: boolean) {
     },
   };
 }
+
+/** The shortest way from each point to the next. */
+const waysBetween = (points: readonly Point[]) =>
+  points.slice(1).flatMap((point, i) => shortestWay(points[i] ?? point, point));
 
 /** A dot, with the airport's code below it. */
 function drawMark(code: string): CanvasTexture {
@@ -89,11 +117,14 @@ function createMark() {
   sprite.renderOrder = 2;
   sprite.visible = false;
   let place: Point | undefined;
+  let code: string | undefined;
   return {
     sprite,
-    show(airport: Airport | null) {
+    show(airport: Airport | undefined) {
+      if (airport?.icao === code) return;
+      code = airport?.icao;
       material.map?.dispose();
-      material.map = airport && drawMark(airport.iata ?? airport.icao);
+      material.map = airport ? drawMark(airport.iata ?? airport.icao) : null;
       material.needsUpdate = true;
       place = airport ? pointAt(airport) : undefined;
       if (place) sprite.position.set(...place).multiplyScalar(FLYING_RADIUS);
@@ -113,15 +144,17 @@ function createMark() {
 }
 
 /**
- * The way of the selected flight. Solid where we have seen it, dashed for the shortest way where we haven't:
- * from the origin to where we first saw it, and from where it is now to the destination.
+ * The way of the selected flight. Solid where we have seen it, dotted for the shortest way where we haven't:
+ * from the origin to where we first saw it, and from where it is now to the destination. If the flight has
+ * stops, the legs before and after this one are dotted too, but fainter.
  */
 export function createRoute() {
-  const flown = createLine(COLORS.flown, false);
-  const before = createLine(COLORS.planned, true);
-  const ahead = createLine(COLORS.planned, true);
-  const marks = [createMark(), createMark()] as const;
-  const group = new Group().add(before.line, ahead.line, flown.line, marks[0].sprite, marks[1].sprite);
+  const flown = createLine(COLORS.flown);
+  const [before, ahead] = [createLine(COLORS.airport, LEG), createLine(COLORS.airport, LEG)];
+  const [earlier, later] = [createLine(COLORS.airport, OTHER_LEG), createLine(COLORS.airport, OTHER_LEG)];
+  const lines = [earlier, later, before, ahead, flown];
+  const marks: ReturnType<typeof createMark>[] = [];
+  const group = new Group().add(...lines.map(({ line }) => line));
   let route: Route | null = null;
   let drawnAt = Number.NEGATIVE_INFINITY;
 
@@ -130,10 +163,22 @@ export function createRoute() {
 
     show(next: Route | null) {
       if (next === route) return;
-      if (next?.from !== route?.from) marks[0].show(next?.from ?? null);
-      if (next?.to !== route?.to) marks[1].show(next?.to ?? null);
       route = next;
       drawnAt = Number.NEGATIVE_INFINITY;
+      if (!next) return;
+      const { from, to, rest } = next;
+      const airports = new Map(
+        [from, to, ...rest.before, ...rest.after].flatMap((one) => (one ? [[one.icao, one]] : [])),
+      );
+      while (marks.length < airports.size) {
+        const mark = createMark();
+        marks.push(mark);
+        group.add(mark.sprite);
+      }
+      const shown = [...airports.values()];
+      for (const [i, mark] of marks.entries()) mark.show(shown[i]);
+      earlier.draw(waysBetween(rest.before.map(pointAt)));
+      later.draw(waysBetween(rest.after.map(pointAt)));
     },
 
     /** `here` is where the aircraft is now, if it is still there. `now` in Unix seconds. */
@@ -149,12 +194,13 @@ export function createRoute() {
       const origin = route.from && pointAt(route.from);
       const unseen = origin !== null && kilometresBetween(origin, first) > AT_THE_AIRPORT_KM;
       before.draw(unseen ? shortestWay(origin, first) : []);
-      flown.draw(seen.slice(1).flatMap((point, i) => shortestWay(seen[i] ?? point, point)));
-      ahead.draw(route.to ? shortestWay(here, pointAt(route.to)) : []);
+      flown.draw(waysBetween(seen));
+      // From its far end, or all dots would move along with the aircraft.
+      ahead.draw(route.to ? shortestWay(pointAt(route.to), here) : []);
     },
 
     dispose() {
-      for (const part of [flown, before, ahead, ...marks]) part.dispose();
+      for (const part of [...lines, ...marks]) part.dispose();
     },
   };
 }

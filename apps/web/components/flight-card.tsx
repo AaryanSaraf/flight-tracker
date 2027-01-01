@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { type Flight, titleOf } from "@/lib/flight-book";
 import { inHours, progressOf } from "@/lib/progress";
+import { restOfRoute } from "@/lib/rest-of-route";
 
 /** "BOEING 777-300ER" shouts. Words with digits, and short ones such as ATR, are names and stay. */
 const calmly = (type: string) =>
@@ -22,8 +23,23 @@ function Stop({ airport, end }: { airport: Airport; end?: boolean }) {
   );
 }
 
-function Way({ aircraft, from, to }: { aircraft: SnapshotAircraft; from: Airport; to: Airport }) {
+const inWords = new Intl.ListFormat("en");
+const named = (airports: readonly Airport[]) =>
+  inWords.format(airports.map(({ city, name, iata, icao }) => `${city || name} (${iata ?? icao})`));
+
+function Way({
+  aircraft,
+  from,
+  to,
+  stops,
+}: {
+  aircraft: SnapshotAircraft;
+  from: Airport;
+  to: Airport;
+  stops: readonly Airport[];
+}) {
   const { share, minutesLeft } = progressOf(aircraft, from, to);
+  const { before, after } = restOfRoute(stops, from, to);
   const percent = Math.round(share * 100);
   return (
     <div className="flex flex-col gap-3">
@@ -49,9 +65,11 @@ function Way({ aircraft, from, to }: { aircraft: SnapshotAircraft; from: Airport
           style={{ left: `${percent}%` }}
         />
       </div>
-      {minutesLeft !== null && (
-        <p className="text-sm text-muted-foreground">About {inHours(minutesLeft)} left</p>
-      )}
+      <div className="text-sm text-muted-foreground empty:hidden">
+        {minutesLeft !== null && <p>About {inHours(minutesLeft)} left</p>}
+        {before.length > 0 && <p>Came from {named(before.slice(0, -1))}</p>}
+        {after.length > 0 && <p>Continues to {named(after.slice(1))}</p>}
+      </div>
     </div>
   );
 }
@@ -98,7 +116,9 @@ export function FlightCard({
           This aircraft is no longer in the picture. It may have landed, or left the area with receivers.
         </p>
       )}
-      {aircraft && flight.from && flight.to && <Way aircraft={aircraft} from={flight.from} to={flight.to} />}
+      {aircraft && flight.from && flight.to && (
+        <Way aircraft={aircraft} from={flight.from} to={flight.to} stops={details?.stops ?? []} />
+      )}
       {aircraft && listed && !(flight.from && flight.to) && (
         <p className="text-sm text-muted-foreground">Its route isn’t known.</p>
       )}
@@ -107,11 +127,9 @@ export function FlightCard({
         {aircraft && (
           <>
             <Fact name="Altitude">
-              {aircraft.onGround
-                ? "On the ground"
-                : aircraft.altitudeFeet === null
-                  ? "Not reported"
-                  : `${aircraft.altitudeFeet.toLocaleString("en")} ft`}
+              {aircraft.altitudeFeet === null
+                ? "Not reported"
+                : `${aircraft.altitudeFeet.toLocaleString("en")} ft`}
             </Fact>
             <Fact name="Ground speed">{aircraft.groundSpeedKnots} knots</Fact>
           </>

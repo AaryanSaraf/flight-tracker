@@ -1,4 +1,4 @@
-import { type AircraftDetails, aircraftAt, readSnapshot } from "@flight-tracker/contracts";
+import { type AircraftDetails, aircraftAt } from "@flight-tracker/contracts";
 import { type Airspace, type SharedFile, share, type Version } from "../modules/airspace/index.ts";
 import type { Flights } from "../modules/flights/index.ts";
 
@@ -15,8 +15,7 @@ export function createFlightService(deps: { airspace: Airspace; flights: Flights
   /** Made when somebody first asks for it, and then shared, also by those who asked in the meantime. */
   const files = new WeakMap<Version, Promise<SharedFile | "later">>();
 
-  async function build({ worldFile, callsigns }: Version): Promise<SharedFile | "later"> {
-    const world = readSnapshot(Uint8Array.from(worldFile.plain).buffer);
+  async function build({ world, callsigns }: Version): Promise<SharedFile | "later"> {
     const aircraft = Array.from({ length: world.count }, (_, i) => aircraftAt(world, i));
     const table = await flights.describe(aircraft, callsigns);
     return table ? share(new TextEncoder().encode(JSON.stringify(table))) : "later";
@@ -38,9 +37,13 @@ export function createFlightService(deps: { airspace: Airspace; flights: Flights
 
     async aircraft(icao24) {
       const path = airspace.path(icao24);
-      const known = await flights.aircraft(icao24);
+      const flying = airspace.aircraft(icao24);
+      const [known, stops] = await Promise.all([
+        flights.aircraft(icao24),
+        flying ? flights.stops(flying, flying.callsign) : [],
+      ]);
       if (!path && !known) return null;
-      return { registration: null, type: null, ...known, path: path ?? [] };
+      return { registration: null, type: null, ...known, path: path ?? [], stops };
     },
   };
 }

@@ -111,6 +111,11 @@ function aircraftIdentity(seed: number, index: number) {
   const away = (home + 1 + pick(1, AIRPORTS.length - 1)) % AIRPORTS.length;
   return {
     pick,
+    /** Where its flight goes after that, for 1 in 20, as in the real list. */
+    beyond:
+      chance(seed, index, 10) < 0.05
+        ? AIRPORTS[(home + 1 + pick(11, AIRPORTS.length - 1)) % AIRPORTS.length]
+        : undefined,
     ends: [AIRPORTS[home], AIRPORTS[away]] as [Airport, Airport],
     icao24: (0x100000 + index).toString(16),
     // Like the real feed, a few aircraft send no callsign.
@@ -167,10 +172,12 @@ export function createSimulatedDirectory(options: Invention = {}): Directory {
   const { seed, count } = { ...INVENTION, ...options };
   const stops = new Map<string, string[]>();
   for (let index = 0; index < count; index++) {
-    const { callsign, ends } = aircraftIdentity(seed, index);
-    // Out and back under one callsign, like many real flights with stops.
+    const { callsign, ends, beyond } = aircraftIdentity(seed, index);
+    if (!callsign) continue;
+    // Out and back under one callsign, like many real flights with stops. A few also go on from there.
     const [home, away] = ends;
-    if (callsign) stops.set(withoutLeadingZeros(callsign), [home.icao, away.icao, home.icao]);
+    const onward = beyond ? [beyond.icao] : [];
+    stops.set(withoutLeadingZeros(callsign), [home.icao, away.icao, home.icao, ...onward]);
   }
   return {
     ready: async () => true,

@@ -1,14 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { findAircraft, hold, serve } from "./support.ts";
-
-/** All the way, in one go. Key by key it takes a slow machine so long that the page sees many short zooms. */
-async function zoomIn(page: Page) {
-  const globe = page.getByRole("application", { name: /globe/i });
-  await globe.evaluate((element) => {
-    for (let i = 0; i < 80; i++)
-      element.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true }));
-  });
-}
+import { expect, test } from "@playwright/test";
+import { findAircraft, hold, serve, zoomIn } from "./support.ts";
 
 test.describe("with one aircraft, and the globe still", () => {
   test.use({ contextOptions: { reducedMotion: "reduce" } });
