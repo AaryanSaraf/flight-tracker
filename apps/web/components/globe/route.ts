@@ -7,11 +7,13 @@ import {
   SpriteMaterial,
   SRGBColorSpace,
   Texture,
+  Vector3,
 } from "three";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { kilometresBetween, type Point, pointAt, shortestWay } from "@/lib/great-circle";
+import { CODE, placeCode } from "@/lib/place-code";
 import type { RestOfRoute } from "@/lib/rest-of-route";
 import { FLYING_RADIUS } from "./aircraft-pose";
 import { EARTH_RADIUS } from "./earth";
@@ -31,8 +33,9 @@ const NO_LIGHT = 1e6;
 const REDRAW_SECONDS = 1;
 /** Closer to the airport than this, a path starts at its runway. */
 const AT_THE_AIRPORT_KM = 30;
-/** Of an airport's picture, in CSS pixels. Its dot is in the middle. */
-const MARK = { width: 120, height: 72, dot: 6 };
+/** How wide an airport's dot is, in CSS pixels. */
+const DOT = 12;
+const CODE_FONT = "600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 export type Route = {
   from: Airport | null;
@@ -125,36 +128,42 @@ function createLine({ dashed = false, opacity = 1 } = {}) {
 const waysBetween = (points: readonly Point[]) =>
   points.slice(1).flatMap((point, i) => shortestWay(points[i] ?? point, point));
 
-/** A dot, with the airport's code below it. */
-function drawMark(code: string): CanvasTexture {
+/** The sizes are in CSS pixels, each of which gets four of the picture's own. */
+function createPicture(width: number, height: number, draw: (context: CanvasRenderingContext2D) => void) {
   const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [2 * width, 2 * height];
   const context = canvas.getContext("2d");
   if (!context) throw new Error("This browser can't draw text");
-  [canvas.width, canvas.height] = [2 * MARK.width, 2 * MARK.height];
   context.scale(2, 2);
-  const [x, y] = [MARK.width / 2, MARK.height / 2];
-  context.fillStyle = COLORS.airport;
-  context.beginPath();
-  context.arc(x, y, MARK.dot, 0, 2 * Math.PI);
-  context.fill();
-
-  context.font = "600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  const width = context.measureText(code).width + 14;
-  context.fillStyle = COLORS.chip;
-  context.beginPath();
-  context.roundRect(x - width / 2, y + 12, width, 21, 4);
-  context.fill();
-  context.fillStyle = COLORS.ink;
-  context.fillText(code, x, y + 23);
-
+  draw(context);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  return texture;
+  return { texture, width, height };
 }
 
-function createMark() {
+const drawDot = () =>
+  createPicture(DOT, DOT, (context) => {
+    context.fillStyle = COLORS.airport;
+    context.arc(DOT / 2, DOT / 2, DOT / 2, 0, 2 * Math.PI);
+    context.fill();
+  });
+
+function drawCode(code: string) {
+  // Every letter of this font is equally wide.
+  const width = 14 + 8 * code.length;
+  return createPicture(width, CODE.height, (context) => {
+    context.fillStyle = COLORS.chip;
+    context.roundRect(0, 0, width, CODE.height, 4);
+    context.fill();
+    context.font = CODE_FONT;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = COLORS.ink;
+    context.fillText(code, width / 2, CODE.height / 2 + 0.5);
+  });
+}
+
+function createSprite() {
   // The Earth would cut through it near the edge. It hides itself once it is behind.
   const material = new SpriteMaterial({
     // Empty until there is an airport. Without one, its shader would be another.
@@ -166,30 +175,60 @@ function createMark() {
   });
   const sprite = new Sprite(material);
   sprite.renderOrder = 2;
-  sprite.visible = false;
-  let place: Point | undefined;
-  let code: string | undefined;
+  let [width, height] = [1, 1];
   return {
     sprite,
-    show(airport: Airport | undefined) {
-      if (airport?.icao === code) return;
-      code = airport?.icao;
+    show(picture: ReturnType<typeof createPicture>) {
       material.map?.dispose();
-      material.map = airport ? drawMark(airport.iata ?? airport.icao) : null;
-      material.needsUpdate = true;
-      place = airport ? pointAt(airport) : undefined;
-      if (place) sprite.position.set(...place).multiplyScalar(FLYING_RADIUS);
+      material.map = picture.texture;
+      ({ width, height } = picture);
     },
-    update(camera: PerspectiveCamera, viewHeight: number) {
-      const distance = camera.position.length();
-      const facing = place ? sprite.position.dot(camera.position) / (distance * FLYING_RADIUS) : -1;
-      sprite.visible = facing > EARTH_RADIUS / distance;
-      const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / viewHeight;
-      sprite.scale.set(MARK.width * pixel, MARK.height * pixel, 1);
+    /** `pixel` is the size of one CSS pixel. The others say how far it is from its place, in CSS pixels. */
+    update(pixel: number, right = 0, down = 0) {
+      sprite.scale.set(width * pixel, height * pixel, 1);
+      sprite.center.set(0.5 - right / width, 0.5 + down / height);
     },
+    width: () => width,
     dispose() {
       material.map?.dispose();
       material.dispose();
+    },
+  };
+}
+
+/** An airport: a dot, and its code. */
+function createMark() {
+  const [dot, label] = [createSprite(), createSprite()];
+  dot.show(drawDot());
+  const group = new Group().add(dot.sprite, label.sprite);
+  group.visible = false;
+  const onScreen = new Vector3();
+  let place: Point | undefined;
+  let code: string | undefined;
+  return {
+    group,
+    show(airport: Airport | undefined) {
+      if (airport?.icao === code) return;
+      code = airport?.icao;
+      place = airport ? pointAt(airport) : undefined;
+      if (!airport || !place) return;
+      label.show(drawCode(airport.iata ?? airport.icao));
+      group.position.set(...place).multiplyScalar(FLYING_RADIUS);
+    },
+    update(camera: PerspectiveCamera, view: { width: number; height: number }) {
+      const distance = camera.position.length();
+      const facing = place ? group.position.dot(camera.position) / (distance * FLYING_RADIUS) : -1;
+      group.visible = facing > EARTH_RADIUS / distance;
+      if (!group.visible) return;
+      const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / view.height;
+      onScreen.copy(group.position).project(camera);
+      const [x, y] = [((1 + onScreen.x) / 2) * view.width, ((1 - onScreen.y) / 2) * view.height];
+      dot.update(pixel);
+      label.update(pixel, ...placeCode([x, y], label.width(), view));
+    },
+    dispose() {
+      dot.dispose();
+      label.dispose();
     },
   };
 }
@@ -205,7 +244,7 @@ export function createRoute() {
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const lines = [earlier, later, flown, ahead];
   const marks = [createMark(), createMark()];
-  const group = new Group().add(...lines.map(({ line }) => line), ...marks.map(({ sprite }) => sprite));
+  const group = new Group().add(...lines.map(({ line }) => line), ...marks.map((mark) => mark.group));
   let route: Route | null = null;
   let drawnAt = Number.NEGATIVE_INFINITY;
 
@@ -234,7 +273,7 @@ export function createRoute() {
       while (marks.length < airports.size) {
         const mark = createMark();
         marks.push(mark);
-        group.add(mark.sprite);
+        group.add(mark.group);
       }
       const shown = [...airports.values()];
       for (const [i, mark] of marks.entries()) mark.show(shown[i]);
@@ -246,16 +285,21 @@ export function createRoute() {
      * `here` is where the aircraft is now, if it is still there. `now` in Unix seconds. Returns true if the next
      * frame will be different.
      */
-    update(here: Point | null, camera: PerspectiveCamera, viewHeight: number, now: number): boolean {
+    update(
+      here: Point | null,
+      camera: PerspectiveCamera,
+      view: { width: number; height: number },
+      now: number,
+    ): boolean {
       group.visible = route !== null && here !== null;
       if (!route || !here) return false;
-      for (const mark of marks) mark.update(camera, viewHeight);
+      for (const mark of marks) mark.update(camera, view);
       if (now - drawnAt >= REDRAW_SECONDS) {
         drawnAt = now;
         draw(route, here);
       }
       const height = camera.position.length() - EARTH_RADIUS;
-      const unitsPerPixel = (2 * height * Math.tan((camera.fov * Math.PI) / 360)) / viewHeight;
+      const unitsPerPixel = (2 * height * Math.tan((camera.fov * Math.PI) / 360)) / view.height;
       const light = ((performance.now() / 1_000) % LIGHT.everySeconds) / LIGHT.travelSeconds;
       ahead.update(unitsPerPixel, still.matches || light > 1 ? null : light);
       later.update(unitsPerPixel, null);

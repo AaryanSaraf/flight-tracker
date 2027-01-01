@@ -199,7 +199,7 @@ function createLayer() {
       const moreRoute = route.update(
         index >= 0 ? [selectedPose[0], selectedPose[1], selectedPose[2]] : null,
         camera,
-        view.height,
+        view,
         now,
       );
       const stepping = following > 0 && following < 1;

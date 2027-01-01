@@ -272,6 +272,30 @@ test.describe("with a stopover, in the middle of the Atlantic", () => {
   }
 });
 
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("the code of an airport at the very bottom is still in view", async ({ page }) => {
+    // Too long to see at once, and all of it over the Atlantic. South is straight down on the screen.
+    const [north, south] = [airport("AAA", "Northtown", 47, -35), airport("WWW", "Southtown", -28, -35)];
+    await serve(page, 0, {
+      aircraft: [{ icao24: "000001", callsign: "UAE412", latitude: 30, longitude: -35 }],
+      flights: { airports: [north, south], from: [0], to: [1] },
+    });
+    await page.goto("/?aircraft=000001");
+    await expect(card(page, "UAE412")).toContainText("Southtown");
+    await expect.poll(async () => (await findAircraft(page)).count).toBeGreaterThan(0);
+    const { height } = (await page.locator("canvas").boundingBox()) ?? { height: 0 };
+    // The dot is in the lowest 20 pixels, and nothing but its code is beside it, on one side or the other.
+    const bottom = -Math.floor(height / 2);
+    const brightest = async (...across: number[]) => {
+      const columns = await Promise.all(across.map((one) => lightAbove(page, bottom, bottom + 20, one)));
+      return Math.max(...columns.flat());
+    };
+    await expect.poll(() => brightest(0)).toBeGreaterThan(200);
+    await expect.poll(() => brightest(-34, -30, -26, 26, 30, 34)).toBeGreaterThan(200);
+  });
+});
+
 test("aircraft on the ground are left out", async ({ page }) => {
   // From the real API, whose invented aircraft have these 5,000 addresses. Some are always at an airport.
   const world = page.waitForResponse("**/api/v1/snapshots/*/world");
