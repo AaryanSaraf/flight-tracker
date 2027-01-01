@@ -6,9 +6,10 @@
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { type ComponentRef, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { type Group, WebGLRenderer, type WebGLRendererParameters } from "three";
+import { type Group, Vector3, WebGLRenderer, type WebGLRendererParameters } from "three";
 import { Aircraft } from "@/components/globe/aircraft";
-import { EARTH_RADIUS, Earth } from "@/components/globe/earth";
+import { CLOSEST, EARTH_RADIUS, Earth, FURTHEST } from "@/components/globe/earth";
+import { Land } from "@/components/globe/land";
 import { Spin } from "@/components/globe/spin";
 import { SpinControl } from "@/components/globe/spin-control";
 import type { LiveFeed } from "@/lib/live-feed";
@@ -16,12 +17,19 @@ import type { SpinSpeed } from "@/lib/spin";
 
 /**
  * Nothing is drawn unless something asks for it. Dragging, spinning and gliding ask for every frame. An
- * airliner at the closest zoom moves a tenth of a pixel a second, so otherwise one frame a second is enough.
+ * airliner at the closest zoom moves a sixth of a pixel a second, so otherwise one frame a second is enough.
  */
 const IDLE_FRAME_MS = 1_000;
 
-/** Radians per key press. */
+const OPENING = new Vector3(0, 140, 225);
+
+/** How fast the globe turns under the mouse, and in radians per key press. */
+const TURN_SPEED = 0.5;
 const KEY_TURN = 0.05;
+
+/** Close to the ground the same turn moves the view much further, so turning slows down on the way there. */
+const turnShare = (distance: number) =>
+  Math.min(1, (distance - EARTH_RADIUS) / (OPENING.length() - EARTH_RADIUS));
 
 function IdleFrames() {
   const invalidate = useThree((three) => three.invalidate);
@@ -65,11 +73,12 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
   function onKeyDown(event: KeyboardEvent) {
     const orbit = controls.current;
     if (!orbit) return;
+    const turn = KEY_TURN * turnShare(orbit.getDistance());
     const actions: Record<string, () => void> = {
-      ArrowLeft: () => orbit.setAzimuthalAngle(orbit.getAzimuthalAngle() - KEY_TURN),
-      ArrowRight: () => orbit.setAzimuthalAngle(orbit.getAzimuthalAngle() + KEY_TURN),
-      ArrowUp: () => orbit.setPolarAngle(orbit.getPolarAngle() - KEY_TURN),
-      ArrowDown: () => orbit.setPolarAngle(orbit.getPolarAngle() + KEY_TURN),
+      ArrowLeft: () => orbit.setAzimuthalAngle(orbit.getAzimuthalAngle() - turn),
+      ArrowRight: () => orbit.setAzimuthalAngle(orbit.getAzimuthalAngle() + turn),
+      ArrowUp: () => orbit.setPolarAngle(orbit.getPolarAngle() - turn),
+      ArrowDown: () => orbit.setPolarAngle(orbit.getPolarAngle() + turn),
       "+": () => orbit.dollyIn(),
       "=": () => orbit.dollyIn(),
       "-": () => orbit.dollyOut(),
@@ -91,7 +100,7 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
         gl={(options) => createRenderer(options as WebGLRendererParameters)}
         // Above 2x, extra pixels cost a lot of GPU time and are hard to see.
         dpr={[1, 2]}
-        camera={{ fov: 50, near: 1, far: 1000, position: [0, 140, 225] }}
+        camera={{ fov: 50, near: 1, far: 1000, position: OPENING.toArray() }}
         role="application"
         aria-label="Globe with live aircraft. Arrow keys turn it, plus and minus zoom."
         tabIndex={0}
@@ -100,16 +109,21 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
       >
         <Lights />
         <Earth />
+        <Land />
         <Aircraft feed={feed} />
         <IdleFrames />
         <Spin speed={speed} lastInput={lastInput} />
         <OrbitControls
           ref={controls}
           enablePan={false}
-          minDistance={EARTH_RADIUS * 1.3}
-          maxDistance={EARTH_RADIUS * 4}
-          rotateSpeed={0.5}
+          minDistance={CLOSEST}
+          maxDistance={FURTHEST}
+          rotateSpeed={TURN_SPEED}
           zoomSpeed={0.6}
+          onChange={() => {
+            const orbit = controls.current;
+            if (orbit) orbit.rotateSpeed = TURN_SPEED * turnShare(orbit.getDistance());
+          }}
           onStart={() => {
             // Held, so it isn't idle however long the visitor keeps still.
             lastInput.current = Number.POSITIVE_INFINITY;
