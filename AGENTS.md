@@ -2,11 +2,11 @@
 
 ## Map
 
-- `apps/web/`: Next.js frontend. The globe is `components/ui/globe.tsx`, and what is drawn on it is in `components/globe/`
+- `apps/web/`: Next.js frontend. The globe is `components/ui/globe.tsx`, and what is drawn on it is in `components/globe/`. `components/tracker.tsx` holds what the visitor chose
 - `apps/web/lib/`: the feed, motion and spin rules, tested without a browser
 - `apps/api/src/controller/`: HTTP only
 - `apps/api/src/business/service/`: combines modules into use cases
-- `apps/api/src/business/modules/`: `feed` (when to poll) and `airspace` (versions) today; `flights` later
+- `apps/api/src/business/modules/`: `feed` (when to poll), `airspace` (versions and paths) and `flights` (airlines, routes and types)
 - `apps/api/src/data/`: Postgres and provider clients
 - `packages/contracts/`: shapes shared by web and API
 - `docs/`: `SPEC.md` (what), `TDD.md` (how and why), `PLAN.md` (order)
@@ -25,6 +25,7 @@
 ## Good to know
 
 - The API uses simulated aircraft unless `POSITION_PROVIDER=opensky`. Real polls cost credits: 4 each, 4,000 a day.
+- With `opensky` or `adsblol`, the first start downloads about 15 MB of airlines, airports, routes and aircraft. Simulated aircraft have their own.
 - The API runs TypeScript directly in Node, with no build step. Imports need the `.ts` ending, and enums and parameter properties don't work.
 - `pnpm test:db` and `pnpm e2e` need `pnpm db:up`.
 - `lib/motion.ts` and the shader in `components/globe/aircraft-pose.ts` do the same sums. Change both, and run `pnpm e2e`.

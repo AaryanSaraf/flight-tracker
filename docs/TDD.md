@@ -29,8 +29,8 @@ apps/api/src
   business/
     service/                combines modules to answer one use case
     modules/feed/           getting data: which provider, when to poll, what we can afford
-    modules/airspace/       the live picture: versions, encoding
-    modules/flights/        who an aircraft is: callsign, airline, route, path   (phase 4)
+    modules/airspace/       the live picture: versions, encoding, paths flown
+    modules/flights/        who an aircraft is: airline, route, type
   data/                     Postgres and provider clients: read, create, update, delete
   main.ts                   builds every part and connects them
 packages/contracts          shapes the web app and API share
@@ -76,7 +76,7 @@ adsb.lol can't replace OpenSky worldwide: covering the Earth in circles that siz
 
 Each poll produces a version, encoded once in a compact binary format: 16 bytes per aircraft. Its number is the time of observation, because a counter would start again after a restart and caches would serve the wrong picture. The last 5 stay available.
 
-Aircraft whose position is over 255 seconds old are left out. In one real snapshot that was 190 of 5,201, the oldest by 4 hours.
+Aircraft whose position is over 255 seconds old are left out. In one real snapshot that was 190 of 5,201, the oldest by 4 hours. So are those on the ground, 901 of 8,177 in another. They are dropped after the recorded paths have seen them, because a landing is where a path ends.
 
 | Field | Bytes | Precision |
 | --- | --- | --- |
@@ -87,11 +87,11 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 | Ground speed | 1 | 4 knots |
 | Climb rate | 1 | 128 ft/min |
 | Age of the position | 1 | 1 s |
-| Flags, such as on the ground | 1 | |
+| Flags. The one for "on the ground" is never set now | 1 | |
 
 10,000 aircraft make 160 KB before compression. As a comparison, adsb.lol's JSON measured 604 bytes per aircraft, or about 6 MB. Values are stored column by column (all latitudes, then all longitudes), because similar neighbours compress better and the GPU can read the columns directly.
 
-**Callsigns are not in this format.** The whole Earth is drawn without them, and they would add 8 bytes to the 16. Each version keeps its callsigns beside it, in the same order, as a file of its own: 8 letters each, which [the labels](#7-detail-where-you-look) and [the lookup](#5-finding-a-flight-flights) use.
+**Callsigns are not in this format.** The whole Earth is drawn without them, and they would add 8 bytes to the 16. Each version keeps its callsigns beside it, in the same order, as a file of its own: 8 letters each, which [the labels](#7-detail-where-you-look) and [search](#5-who-is-flying-where-flights) use.
 
 ### 3. Delivery
 
@@ -99,9 +99,10 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 | --- | --- | --- |
 | `GET /v1/live` returns `{ version, observedAt, nextUpdateAt, source }` | A few seconds, shared | The only thing that changes |
 | `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
-| `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels now, search and the list later |
+| `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | Labels, search and the list |
+| `GET /v1/snapshots/:version/flights` | One year, `immutable`. 503 and not cached before the first import | Airlines, airports and routes, for search and the list |
 | `GET /land/:version/:tile.bin`, from the web app | One year, `immutable` | Finer land for the area in view |
-| `GET /v1/aircraft/:icao24` | Minutes, serve stale while refreshing | Changes rarely |
+| `GET /v1/aircraft/:icao24` returns type, registration, path and stops | A minute, then serve stale for 10 while refreshing. The same for "not found" | Asked only for the chosen aircraft |
 
 `nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
 
@@ -110,45 +111,56 @@ Aircraft whose position is over 255 seconds old are left out. In one real snapsh
 - **One draw call.** All aircraft share one shape, drawn with GPU instancing. The shape is the aeroplane from Maki, Mapbox's public domain icons for maps.
 - **The GPU does the moving.** Position, heading, speed and time are uploaded once per update. The vertex shader moves each aircraft along its path every frame, so JavaScript does no work per aircraft per frame.
 - **No teleporting.** When an update arrives, each aircraft glides from its predicted position to the real one over about a second. JavaScript works out the corrections once per update, in [motion.ts](../apps/web/lib/motion.ts), and the GPU shrinks them to nothing. A correction of over 130 km is a wrong prediction, so that aircraft jumps.
-- **Old news fades.** After 4 minutes without a new position an aircraft starts to fade, and after 10 it stops. Aircraft on the ground are drawn faintly.
+- **Old news fades.** After 4 minutes without a new position an aircraft starts to fade, and after 10 it stops.
 - **One frame a second is enough when nothing else happens.** Even at the closest zoom, an airliner moves a sixth of a pixel in a second. Dragging, turning and gliding draw every frame.
 - **React stays out of it.** Aircraft live in typed arrays, never in component state.
 
 The sums exist twice, in the shader and in `motion.ts`. A browser test flies one aircraft east and north and checks that the GPU draws it where it should be.
 
-### 5. Finding a flight (`flights`)
+### 5. Who is flying where (`flights`)
 
-Search runs in the browser. The API sends one lookup per version, and every keystroke is answered from it without a request.
+**Everything comes from files we download ahead of time.** The first plan was to look up an aircraft when somebody clicks it. That is a request to somebody else for every new click, a wait for the visitor, and a limit we could run into. Four files hold the same facts for everybody:
 
-**What the lookup holds**, in the same order as that version's aircraft:
+| File | From | Rows | Again after |
+| --- | --- | --- | --- |
+| Airlines | Virtual Radar Server's standing data | 5,911 | 7 days |
+| Airports | adsb.lol | 34,131 | 7 days |
+| Routes | adsb.lol | 633,186 | 1 day |
+| Aircraft | Mictronics' database, as published by tar1090 | 601,816 | 7 days |
 
-| Part | Size for 10,000 aircraft |
-| --- | --- |
-| Callsign, 8 characters. This part exists since phase 3 | 80 KB |
-| Origin and destination, as positions in the airport table. 0 means unknown | 40 KB |
-| Airports in use: codes, name, city | About 1,650 rows |
-| Airlines in use: codes, name | Not measured |
+- **Importing** streams each file into a new table in batches and then swaps it in, so a failed download leaves the old one in place. It then tries again an hour later. [directory-store.ts](../apps/api/src/data/directory-store.ts)
+- **The simulated provider has its own small directory**, so tests and offline work download nothing.
 
-Without the airline table, that compressed to 92 KB in a test with 10,000 callsigns picked at random from the route file.
+**Which leg.** Some callsigns cover several legs. EK412 is Dubai, Sydney, Christchurch, and 5% of routes are like it. We take the leg that fits the aircraft's position and heading best. If none fits, we show no route, because a wrong one is worse. The other legs are sent only for the chosen aircraft. [legs.ts](../apps/api/src/business/modules/flights/legs.ts)
 
-**How it is built.** `airspace` has the callsigns and `flights` has the airlines and routes, so a service combines them once per version. Routes come from adsb.lol's single file, fetched once a day, so neither a search nor a new version causes an outside request.
+**The path flown** is put together in `airspace` from the updates we get anyway. OpenSky's `/tracks` would have cost credits for every click. In return, a path starts when we first saw the aircraft and is lost on a restart. It starts again after a landing or 15 minutes out of sight. A point is kept every 5 minutes and at every turn. [paths.ts](../apps/api/src/business/modules/airspace/paths.ts)
 
-**When it is downloaded.** After the first aircraft are drawn, so it never delays them. After that, only while someone is using search or the list. A callsign rarely changes in flight, so an older lookup still works for aircraft it already knows, matched by address.
+**One file per version says who everybody is.** It lists the airlines and airports in use, and for each aircraft the position of its two airports in that list. Together with the callsigns it is 82 KB for 7,276 aircraft. A service makes it when somebody first asks, and everybody after that shares it. Until the first import is done, the answer is a 503 that nobody may cache.
 
-**How a flight number becomes a callsign.** `EK412` splits into `EK` and `412`, and the airline table turns `EK` into `UAE`. Two details matter:
+**Search runs in the browser** from that file, so typing causes no requests. Like everything that exists per aircraft, it stays in typed arrays. [search.ts](../apps/web/lib/search.ts)
 
-- 309 of the 990 two-letter codes belong to more than one airline, so try them all and show every match.
-- Compare numbers without leading zeros: AF008 is filed as AFR8.
+- `EK412` splits into `EK` and `412`. 328 of the 1,018 two-letter codes belong to more than one airline, so every airline that has the code is tried.
+- Numbers are compared without leading zeros: AF008 is filed as AFR8.
+- Part of a code only counts up to its last letter. The first two letters of an airport's four-letter code are its country, and without this rule `EK` would find every airport in Denmark.
 
-**How matches stand out.** Each aircraft has one brightness value on the GPU. It is rewritten when the search or the version changes, never per frame.
+**When it is downloaded.** After the first aircraft are drawn, so it never delays them. A callsign rarely changes in flight, so it stays useful for later versions, matched by address. It is fetched again with every version while someone is searching or filtering, and otherwise every 10 minutes. [book-loader.ts](../apps/web/lib/book-loader.ts)
 
-**If the lookup fails**, the globe keeps working and the search box says search is unavailable.
+**How matches stand out.** Each aircraft has one brightness value on the GPU. It is rewritten when the filter or the version changes, never per frame. Faded aircraft have no label and take no room from the others.
+
+**If it fails**, the globe keeps working and the search box says search is unavailable.
+
+### Choosing an aircraft
+
+- **Finding what was clicked** is done in JavaScript, once per click: the same sums as the shader for every aircraft, and the nearest within 12 pixels of a mouse or 24 of a finger. Asking the GPU would mean waiting for it. [pick.ts](../apps/web/lib/pick.ts)
+- **A drag that ends on an aircraft is not a click**, if it moved more than 5 pixels.
+- **The route** is the shortest way over the globe, dotted, and solid where we have recorded the path. Other legs of the same flight are fainter. The dots are measured on the screen in the shader, because the line's own dashes have a length on the ground and turn into long stripes closer in. [route.ts](../apps/web/components/globe/route.ts)
+- **The camera** turns to a flight chosen in the list or the search, but not to one chosen on the globe, since the visitor is looking at it already. It stops when they take over, and jumps for visitors who asked for reduced motion.
 
 ### 6. Turning by itself
 
 - **The camera moves, not the Earth**, so aircraft positions need no extra work. The lights move with the camera, or the far side would be dark.
 - **Turn by elapsed time.** The `autoRotate` built into our globe controls turns a fixed amount per frame, so a 120 Hz screen would spin twice as fast as a 60 Hz one. We move the camera ourselves.
-- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, and the view isn't zoomed in. From phase 4, also only when nothing is selected and no search is active. It is a plain function in [spin.ts](../apps/web/lib/spin.ts), so it is tested without a browser.
+- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, and the view isn't zoomed in. Also only when nothing is selected and no search is active. It is a plain function in [spin.ts](../apps/web/lib/spin.ts), so it is tested without a browser.
 - **No extra downloads.** It only turns at the opening zoom or further out, where the world snapshot is enough and no tiles are needed.
 
 ### 7. Detail where you look
@@ -164,7 +176,7 @@ Closer in, two things appear: callsigns beside the aircraft, and six more land d
 - **The dots don't move.** The finer hexagon grid has a dot exactly where each coarse one is. Only the ones in between are downloaded, and they grow while the others shrink.
 - **Nothing is thrown away.** There are 108 land tiles in all, so a list that drops the least recently used would never have anything to do.
 
-**Labels never overlap.** For each label we work out once per update how far you can zoom out before it touches a more important one. The GPU compares that with the current zoom, so nothing is left to do per frame, and labels don't flicker while the globe turns. Aircraft in the air come before those on the ground. The work is spread over several frames, because in one go it blocked the page for 71 ms. [callsigns.ts](../apps/web/lib/callsigns.ts)
+**Labels never overlap.** For each label we work out once per update how far you can zoom out before it touches a more important one. The GPU compares that with the current zoom, so nothing is left to do per frame, and labels don't flicker while the globe turns. The order of their addresses decides which one is more important, because it is the same in every update. The work is spread over several frames, because in one go it blocked the page for 71 ms. [callsigns.ts](../apps/web/lib/callsigns.ts)
 
 **Turning slows down as you get closer**, or a small movement of the mouse would throw the view across a continent.
 
@@ -194,7 +206,8 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Knowing the price list | Any box over 400 square degrees costs the same 4 credits as the whole world, so "just the visible area" often saves nothing | 1 |
 | Random delay on timers | Every browser asks in the same second | 1 |
 | Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time. **Done** | 2 |
-| Caching "not found" | Aircraft with no known type are looked up forever | 4 |
+| Caching "not found" | Every viewer asks again about an aircraft nobody knows. **Done** | 4 |
+| Downloading whole files instead of looking up one aircraft at a time | Every click costs a request to somebody else. **Done** | 4 |
 | Cancelling outdated requests | A fast spin downloads tiles for places already passed. **Done** | 3 |
 | Pausing when the tab is hidden | Background tabs keep polling, and coming back replays everything missed. **Done** | 2 |
 | Drawing only when something changed | A still globe drains the battery. A turning globe has to draw every frame, so this helps once it stops. **Done** | 2 |
@@ -204,7 +217,7 @@ Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't h
 | Limiting pixel density to 2 | A 3x phone draws 2.25 times the pixels for no visible gain. **Done** | 0 |
 | Same-origin API | Cross-origin requests can need an extra round trip first. **Done** | 0 |
 | Freeing GPU memory | It isn't garbage collected. Each update brings new buffers, so the old ones are freed first. **Done** | 0, 2 |
-| Handling the date line and poles | Tiles and paths break at 180°. **Done** for tiles | 3, 4 |
+| Handling the date line and poles | Tiles and routes break at 180°. **Done** | 3, 4 |
 
 ### Not using, and what would change that
 
@@ -226,11 +239,10 @@ Postgres holds what is slow to fetch or must survive a restart. Tables are added
 | --- | --- | --- |
 | `poll` | Each poll: time, provider, credits left, aircraft count, duration | 1 |
 | `snapshot` | The latest one from each source, with its callsigns, so a restart isn't empty and doesn't spend credits | 1 |
-| `aircraft` | Type and registration, including "not found", with the date fetched | 4 |
-| `route` | Airports by callsign, replaced once a day from adsb.lol's file | 4 |
-| `airport`, `airline` | Codes, names and cities, for the lookup | 4 |
-
-Some callsigns cover several legs. EK412 is Dubai, Sydney, Christchurch, and 5% of routes are like it. `flights` picks the leg that fits the aircraft's position and heading, and search uses that leg.
+| `aircraft` | Type and registration | 4 |
+| `route` | The airports each callsign flies to, in order | 4 |
+| `airport`, `airline` | Codes, names, cities and places | 4 |
+| `directory_import` | When each of those four was last replaced | 4 |
 
 ## The globe component
 
@@ -249,6 +261,7 @@ It started as Aceternity's globe. What we changed, and why:
 | OpenSky is unreachable from some networks | With a VPN on, every connection from the development Mac timed out. Without it, all of them worked | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
 | OpenSky refuses the hosting provider's address | Not confirmed either way | Same test. The poller can run somewhere else and push snapshots |
 | Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
-| Routes missing or wrong | All three samples were found, one only after dropping leading zeros. The share of live aircraft with a route is not measured | Hide the section when unknown, and label airport searches "flights with a known route" |
+| Routes missing or wrong | 80% of 7,276 airborne aircraft had a route, and about 1 in 20 of those can't be right | Show none if it doesn't fit, say so in the card, and label airport lists "with a known route" |
+| One of the four files moves or changes its format | Each has a single publisher | The old copy stays. The API logs a warning every hour |
 | Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
 | 10,000 aircraft is a guess at the peak | On 2027-01-01, a public holiday, there were about 5,300 around 09:00 UTC and 7,794 at 13:41 UTC. 7,528 of those were recent enough to show | Keep designing for 10,000. The `poll` table records every count, so a normal weekday will show the real peak |
