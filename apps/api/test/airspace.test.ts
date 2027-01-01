@@ -88,6 +88,20 @@ test("keeps the last picture when most aircraft suddenly go missing, but not for
   expect(airspace.publish(at(1_792, { icao24: "000009", onGround: true }, one))?.version).toBe(1_792);
 });
 
+test("shows only those it is told to, and still judges a picture by all that are in the air", () => {
+  const airspace = createAirspace();
+  const all = ["000001", "000002", "000003", "000004"].map((icao24) => ({ icao24 }));
+  airspace.publish(at(1_000, ...all));
+  // One of four would be a source in trouble, if the other three hadn't arrived too.
+  const version = airspace.publish(at(1_096, ...all), new Set(["000003"]));
+  expect(version?.world.count).toBe(1);
+  expect(airspace.aircraft("000003")).not.toBeNull();
+  expect(airspace.aircraft("000001")).toBeNull();
+  expect(() => airspace.publish(at(1_192, { icao24: "000003" }), new Set(["000003"]))).toThrow(
+    "Only 1 aircraft, after 4",
+  );
+});
+
 test("keeps the last few versions, not all of them", () => {
   const airspace = createAirspace();
   for (let time = 1; time <= 8; time++) airspace.publish(at(time, {}));

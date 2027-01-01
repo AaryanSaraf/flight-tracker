@@ -37,9 +37,11 @@ export async function createTestApi(
     ping = async () => true,
   } = options;
   const airspace = createAirspace();
+  const flights = createFlights({ directory });
   const history = createHistoryService({
     source: provider.name,
     airspace,
+    flights,
     store,
     warn: options.warn ?? (() => {}),
   });
@@ -52,7 +54,7 @@ export async function createTestApi(
     {
       status: createStatusService({ feed, database: { ping } }),
       live: createLiveService({ feed, airspace }),
-      flights: createFlightService({ airspace, flights: createFlights({ directory }) }),
+      flights: createFlightService({ airspace, flights }),
     },
     { page: options.page ?? "" },
   );

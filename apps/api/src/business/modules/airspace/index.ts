@@ -27,7 +27,7 @@ const WORTH_KEEPING_SECONDS = 600;
 /** Encoded once, for every viewer. */
 export type SharedFile = { plain: Buffer<ArrayBuffer>; brotli: Buffer<ArrayBuffer> };
 
-/** Everything in the air at one moment. Never changes once it exists, so anyone may cache it for ever. */
+/** What visitors see of the air at one moment. Never changes once it exists, so anyone may cache it for ever. */
 export type Version = {
   /** The observation time in Unix seconds. Unlike a counter, it can't be used twice after a restart. */
   version: number;
@@ -39,14 +39,20 @@ export type Version = {
   callsignFile: SharedFile;
 };
 
+/** The addresses of the aircraft that visitors may see. */
+export type Shown = ReadonlySet<string>;
+
 export type Airspace = {
-  /** Makes a new version. Null if the picture isn't newer than the one we have. Throws if it's from the future. */
-  publish(positions: Positions): Version | null;
+  /**
+   * Makes a new version, of those in `shown` if that is given. Null if the picture isn't newer than the one we
+   * have. Throws if it's from the future.
+   */
+  publish(positions: Positions, shown?: Shown): Version | null;
   /** Brings back a version saved before a restart. Throws if it can't be read any more. */
-  restore(saved: { world: Uint8Array; callsigns: readonly string[] }): void;
+  restore(saved: { world: Uint8Array; callsigns: readonly string[] }, shown?: Shown): void;
   current(): Version | null;
   find(version: number): Version | null;
-  /** From the newest version, so null if it isn't in the air. */
+  /** From the newest version, so null if it isn't in the air, or not shown. */
   aircraft(icao24: string): ReportedAircraft | null;
   /** Where we have seen an aircraft on its current flight, oldest first. Null if we haven't seen it lately. */
   path(icao24: string): Path | null;
@@ -60,9 +66,11 @@ export const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
 
 export function createAirspace(): Airspace {
   let versions: Version[] = [];
+  /** How many were in the air in the newest version's picture, shown or not. */
+  let flyingBefore = 0;
   const paths = createPaths();
 
-  function add(observedAt: number, aircraft: readonly ReportedAircraft[]): Version {
+  function add(observedAt: number, aircraft: readonly ReportedAircraft[], shown?: Shown): Version {
     const secondsAhead = observedAt - Date.now() / 1_000;
     if (secondsAhead > CLOCK_TOLERANCE_SECONDS) {
       throw new Error(`This picture is from ${Math.round(secondsAhead)} seconds in the future`);
@@ -70,16 +78,18 @@ export function createAirspace(): Airspace {
     const useful = aircraft.filter((one) => one.positionAgeSeconds <= OLDEST_POSITION_SECONDS);
     // Before those on the ground are left out, because that is where a path ends.
     paths.add(observedAt, useful);
-    const flying = useful
-      .filter((one) => !one.onGround)
+    const flying = useful.filter((one) => !one.onGround);
+    const [last] = versions;
+    const isShort = last && flying.length < SMALLEST_SHARE * flyingBefore;
+    if (isShort && observedAt - last.observedAt < WORTH_KEEPING_SECONDS)
+      throw new Error(`Only ${flying.length} aircraft, after ${flyingBefore} in the last picture`);
+    flyingBefore = flying.length;
+    const visible = flying
+      .filter((one) => !shown || shown.has(one.icao24))
       // A steady order, so the same aircraft stay neighbours from one version to the next.
       .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1));
-    const [last] = versions;
-    const isShort = last && flying.length < SMALLEST_SHARE * last.world.count;
-    if (isShort && observedAt - last.observedAt < WORTH_KEEPING_SECONDS)
-      throw new Error(`Only ${flying.length} aircraft, after ${last.world.count} in the last picture`);
-    const world = encodeSnapshot(observedAt, flying);
-    const callsigns = flying.map((one) => one.callsign);
+    const world = encodeSnapshot(observedAt, visible);
+    const callsigns = visible.map((one) => one.callsign);
     const added: Version = {
       version: observedAt,
       observedAt,
@@ -93,18 +103,19 @@ export function createAirspace(): Airspace {
   }
 
   return {
-    publish({ observedAt, aircraft }) {
+    publish({ observedAt, aircraft }, shown) {
       const newest = versions[0];
       if (newest && observedAt <= newest.observedAt) return null;
-      return add(observedAt, aircraft);
+      return add(observedAt, aircraft, shown);
     },
-    restore({ world, callsigns }) {
+    restore({ world, callsigns }, shown) {
       const saved = readSnapshot(Uint8Array.from(world).buffer);
       if (saved.count !== callsigns.length)
         throw new Error(`${saved.count} aircraft can't have ${callsigns.length} callsigns`);
       add(
         saved.observedAt,
         callsigns.map((callsign, i) => ({ ...aircraftAt(saved, i), callsign })),
+        shown,
       );
     },
     current: () => versions[0] ?? null,

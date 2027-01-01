@@ -124,7 +124,8 @@ export function FlightCard({
 
       {!aircraft && (
         <p className="text-sm">
-          This aircraft is no longer in the picture. It may have landed, or left the area with receivers.
+          This aircraft is no longer in the picture. It may have landed, left the area with receivers, or have
+          no known route.
         </p>
       )}
       {aircraft && old && <p className="text-sm">Last seen {ageInWords(age)}</p>}

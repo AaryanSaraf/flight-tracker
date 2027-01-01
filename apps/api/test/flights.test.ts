@@ -1,6 +1,8 @@
 import {
   type Airport,
+  aircraftAt,
   aircraftDetailsSchema,
+  encodeSnapshot,
   type FlightTable,
   flightTableSchema,
   liveSchema,
@@ -57,11 +59,74 @@ test("says who every aircraft is, in the order of the snapshot", async () => {
     world.count,
   );
   expect([table.from.length, table.to.length]).toEqual([world.count, world.count]);
-  for (let i = 0; i < world.count; i++) {
-    const named = callsigns[8 * i] !== 32;
-    expect((table.from[i] ?? -1) >= 0, `aircraft ${i} has a route if it has a callsign`).toBe(named);
-  }
+  expect(callsigns).toHaveLength(8 * world.count);
+  expect(Math.min(...table.from, ...table.to), "everybody has a route").toBeGreaterThanOrEqual(0);
   expect(table.airlines.length).toBeGreaterThan(3);
+});
+
+const PLANE: ReportedAircraft = {
+  icao24: "000001",
+  callsign: "UAE412",
+  latitude: 5,
+  longitude: 95,
+  altitudeFeet: 35_000,
+  headingDegrees: 130,
+  groundSpeedKnots: 480,
+  climbFeetPerMinute: 0,
+  positionAgeSeconds: 0,
+  onGround: false,
+};
+/** Dubai and Singapore are in the simulated directory. */
+const toSingapore = (): Partial<Directory> => ({
+  routes: async (callsigns) =>
+    new Map(callsigns.filter((one) => one === "UAE412").map((one) => [one, ["OMDB", "WSSS"]])),
+});
+const MIXED: ReportedAircraft[] = [
+  PLANE,
+  { ...PLANE, icao24: "000002", callsign: "N711C" },
+  { ...PLANE, icao24: "000003", callsign: "" },
+  { ...PLANE, icao24: "000004", headingDegrees: 310 },
+  { ...PLANE, icao24: "000005", onGround: true },
+];
+
+async function shownBy(server: Awaited<ReturnType<typeof createTestApi>>) {
+  const { version } = liveSchema.parse((await server.inject("/v1/live")).json());
+  const file = await server.inject(`/v1/snapshots/${version}/world`);
+  const world = readSnapshot(Uint8Array.from(file.rawPayload).buffer);
+  return Array.from({ length: world.count }, (_, i) => aircraftAt(world, i).icao24);
+}
+
+test("only flights in the air with a known route are shown", async () => {
+  const { server } = await start(toSingapore, MIXED);
+  expect(await shownBy(server)).toEqual(["000001"]);
+});
+
+test("without any routes, everybody in the air is shown", async () => {
+  const flying = ["000001", "000002", "000003", "000004"];
+  const early = await start(() => ({ ...toSingapore(), ready: async () => false }), MIXED);
+  expect(await shownBy(early.server)).toEqual(flying);
+  const down = () => Promise.reject(new Error("The database is down"));
+  const broken = await start(() => ({ ready: down }), MIXED);
+  expect(await shownBy(broken.server)).toEqual(flying);
+});
+
+test("a picture from before a restart is held to the same rule", async () => {
+  const flying = MIXED.filter((one) => !one.onGround);
+  const saved = {
+    observedAt: 1_000,
+    world: encodeSnapshot(1_000, flying),
+    callsigns: flying.map(({ callsign }) => callsign),
+  };
+  const server = await createTestApi({
+    directory: { ...createSimulatedDirectory(), ...toSingapore() },
+    store: {
+      savePoll: async () => {},
+      saveSnapshot: async () => {},
+      lastPoll: async () => null,
+      lastSnapshot: async () => saved,
+    },
+  });
+  expect(await shownBy(server)).toEqual(["000001"]);
 });
 
 test("a thousand people asking at once cause one search, and later ones none", async () => {

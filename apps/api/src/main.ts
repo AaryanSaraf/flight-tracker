@@ -37,9 +37,15 @@ const provider = createProvider(config);
 const airspace = createAirspace();
 // Not the server's log: this can be needed before the server exists.
 const warn = (problem: unknown, message: string) => console.error(message, problem);
+// Invented aircraft have invented routes, so working offline downloads nothing.
+const simulated = config.POSITION_PROVIDER === "simulated";
+const directory = createDirectoryStore(database);
+const refresh = createRefresh({ store: directory, files: simulated ? [] : createStandingData(), warn });
+const flights = createFlights({ directory: simulated ? createSimulatedDirectory() : directory });
 const history = createHistoryService({
   source: provider.name,
   airspace,
+  flights,
   store: createFeedStore(database),
   warn,
 });
@@ -48,11 +54,6 @@ const feed = createFeed({
   onPoll: history.record,
   memory: await history.restore(),
 });
-// Invented aircraft have invented routes, so working offline downloads nothing.
-const simulated = config.POSITION_PROVIDER === "simulated";
-const directory = createDirectoryStore(database);
-const refresh = createRefresh({ store: directory, files: simulated ? [] : createStandingData(), warn });
-const flights = createFlights({ directory: simulated ? createSimulatedDirectory() : directory });
 const server = createServer(
   {
     status: createStatusService({ feed, database }),
