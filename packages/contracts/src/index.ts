@@ -3,7 +3,16 @@ import { z } from "zod";
 /** Everything the web app and the API must agree on lives in this package. */
 
 export type { SnapshotAircraft } from "./aircraft.ts";
-export { aircraftAt, encodeSnapshot, readSnapshot, type Snapshot } from "./snapshot.ts";
+export {
+  aircraftAt,
+  encodeSnapshot,
+  KNOTS_PER_STEP,
+  LATITUDE_STEPS,
+  LONGITUDE_STEPS,
+  read3,
+  readSnapshot,
+  type Snapshot,
+} from "./snapshot.ts";
 
 export const statusSchema = z.object({
   database: z.enum(["up", "down"]),

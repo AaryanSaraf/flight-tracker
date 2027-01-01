@@ -31,9 +31,9 @@ Typing shows matches in three groups: flights, airlines and airports.
 
 ### The turning globe
 
-- It turns on arrival, about once every 3 minutes at normal speed. The exact speed is judged by eye in phase 2.
+- It turns on arrival, about once every 3 minutes at normal speed. One turn takes 6 minutes at slow and 1 at fast.
 - A control offers off, slow, normal and fast. It changes the globe's turning, never the aircraft.
-- Any drag, zoom, click, key press on the globe or use of search stops it at once, and the globe follows the visitor.
+- Any drag, zoom, click, arrow or zoom key on the globe or use of search stops it at once, and the globe follows the visitor.
 - It starts again 10 seconds after the last input, but not while an aircraft is selected, a search is active, or the view is zoomed in closer than the opening view.
 - For visitors whose device asks for reduced motion, it starts switched off.
 
@@ -58,16 +58,16 @@ OpenSky gives positions, not flights. The rest needs other sources:
 
 ## Targets
 
-Measured on the production build. "Today" was measured on 2026-12-31 on this Mac with an empty globe, in headless Chrome.
+Measured on the production build. "Today" is from 2027-01-01, on an M1 Mac in headless Chrome, with 10,000 aircraft. [PERF.md](PERF.md) has the details.
 
 | What | Target | Today |
 | --- | --- | --- |
 | Upstream calls caused by one more viewer | 0 | 0, tested with 1 and 1,000 viewers |
 | Credits used per day | 3,600 or less | 3,596 in a simulated day of constant viewing |
-| Frame time with 10,000 aircraft, 95th percentile, on a mid-range laptop | 16.7 ms or less | not measured |
+| Frame time with 10,000 aircraft, 95th percentile, on a mid-range laptop | 16.7 ms or less | 5.2 ms on an M1 |
 | JavaScript run on the main thread per frame for aircraft movement | none | none |
-| Longest main-thread block while loading | 50 ms or less | 321 ms |
-| Page download, compressed | 600 KB or less | 945 KB |
+| Longest main-thread block while loading | 50 ms or less | none over 50 ms in 5 first visits |
+| Page download, compressed | 600 KB or less | 509 KB |
 | One world update, compressed | 150 KB or less | 65 KB, with 5,094 real aircraft |
 | One callsign lookup, compressed | 100 KB or less | 92 KB, estimated from 10,000 real callsigns and routes |
 | Requests one API process handles | 1,000 per second, 95th percentile under 50 ms | not measured |

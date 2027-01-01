@@ -1,14 +1,19 @@
 import { expect, test } from "@playwright/test";
 
-test("the page reaches the database and draws the globe", async ({ page }) => {
+test("the page shows the API's aircraft on the globe", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
 
+  // A new database has no picture yet. Until the first one is ready the API answers 503, which Chrome logs.
+  await expect.poll(async () => (await request.get("/api/v1/live")).status()).toBe(200);
   await page.goto("/");
-  await expect(page.getByRole("status")).toHaveText("API connected, database up");
+  await expect(page.getByText("5,000 simulated aircraft")).toBeVisible();
+  // Not "just now": the API starts with the picture it saved last time.
+  await expect(page.getByText(/^Updated /)).toBeVisible();
+  expect(await (await request.get("/api/v1/status")).json()).toMatchObject({ database: "up" });
 
   // The page background is pale, so dark pixels in the middle mean the Earth was really drawn.
   const canvas = page.locator("canvas");

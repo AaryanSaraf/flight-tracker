@@ -12,10 +12,10 @@ const BYTES_PER_AIRCRAFT = 16;
 
 const FEET_PER_STEP = 25;
 const UNKNOWN_ALTITUDE = -32_768;
-const KNOTS_PER_STEP = 4;
+export const KNOTS_PER_STEP = 4;
 const CLIMB_PER_STEP = 128;
-const LATITUDE_STEPS = 2 ** 24 - 1;
-const LONGITUDE_STEPS = 2 ** 24;
+export const LATITUDE_STEPS = 2 ** 24 - 1;
+export const LONGITUDE_STEPS = 2 ** 24;
 const ON_GROUND = 1;
 
 /** Views into the received bytes, not copies, so they can go to the GPU as they are. */
@@ -73,9 +73,10 @@ function write3(column: Uint8Array, index: number, value: number) {
   column[3 * index + 2] = (value >> 16) & 0xff;
 }
 
-function read3(column: Uint8Array, index: number): number {
-  const [low = 0, middle = 0, high = 0] = column.subarray(3 * index, 3 * index + 3);
-  return low | (middle << 8) | (high << 16);
+/** One value of a 3-byte column. */
+export function read3(column: Uint8Array, index: number): number {
+  const at = 3 * index;
+  return (column[at] ?? 0) | ((column[at + 1] ?? 0) << 8) | ((column[at + 2] ?? 0) << 16);
 }
 
 /** Values too large for their column are stored as the largest that fits. */
