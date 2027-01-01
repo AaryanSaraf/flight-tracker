@@ -98,28 +98,34 @@ test("without the database nothing is made up, the spare copy is there, and ever
 
   const observedAt = Math.floor(Date.now() / 1_000) - 1_000;
   let polls = 0;
+  /** A poll can't end before this does. */
+  let hold: Promise<void> | undefined;
   const provider: PositionProvider = {
     name: "simulated",
     allowance: { creditsPerDay: 1e6, creditsPerPoll: 1, reservedCredits: 0, minSeconds: 0.05 },
-    fetchPositions: async () => ({
-      observedAt: observedAt + polls++,
-      aircraft: [
-        {
-          icao24: "000001",
-          callsign: "UAE412",
-          latitude: 5,
-          longitude: 95,
-          altitudeFeet: 35_000,
-          headingDegrees: 130,
-          groundSpeedKnots: 480,
-          climbFeetPerMinute: 0,
-          positionAgeSeconds: 0,
-          onGround: false,
-        },
-      ],
-      creditsLeft: null,
-    }),
+    fetchPositions: async () => {
+      await hold;
+      return {
+        observedAt: observedAt + polls++,
+        aircraft: [
+          {
+            icao24: "000001",
+            callsign: "UAE412",
+            latitude: 5,
+            longitude: 95,
+            altitudeFeet: 35_000,
+            headingDegrees: 130,
+            groundSpeedKnots: 480,
+            climbFeetPerMinute: 0,
+            positionAgeSeconds: 0,
+            onGround: false,
+          },
+        ],
+        creditsLeft: null,
+      };
+    },
   };
+  const problems: string[] = [];
   let spare: Spare | null = null;
   const server = createTestApi({
     provider,
@@ -133,7 +139,12 @@ test("without the database nothing is made up, the spare copy is there, and ever
       read: async () => spare,
     },
     ping: database.ping,
+    warn: (_problem, message) => problems.push(message),
   });
+  const polling = async () => {
+    const [state] = await admin.query(`select busy_until > now() as polling from ${schema}.poll_state`);
+    return state?.polling === true;
+  };
   const live = async () => liveSchema.parse((await server.inject("/v1/live")).json()).version;
   const look = async () => {
     const version = await live();
@@ -170,16 +181,30 @@ test("without the database nothing is made up, the spare copy is there, and ever
     stops: 2,
     seen: true,
   });
+
+  // Only a visitor starts a poll, so once this one is over nothing is under way.
+  await expect.poll(polling).toBe(false);
   relay.change("cut");
   const before = await lookWithout();
   await lookWithout();
   expect(polls, "nobody can agree on who polls, so nobody does").toBe(before);
   relay.change("up");
   expect(await look(), "back").toEqual(normal);
-  relay.change("silent");
-  await lookWithout();
 
+  // In the middle of a poll, nobody can write down that it is over.
+  await expect.poll(polling).toBe(false);
+  let release = () => {};
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  await expect.poll(async () => (await live()) && (await polling())).toBe(true);
+  relay.change("silent");
+  release();
+  await lookWithout();
+  await expect.poll(() => problems, { timeout: 10_000 }).toContain("The update could not be saved");
   relay.change("up");
+  expect(await polling(), "the others wait, because it might still be going on").toBe(true);
+  await admin.query(`update ${schema}.poll_state set busy_until = now()`); // instead of waiting 35 seconds
   expect(await look(), "back again").toEqual(normal);
   await server.close();
   await database.close();

@@ -232,7 +232,7 @@ returning 1
 | The provider, for an hour | The last picture stays, with its real age. We try less and less often, up to every 10 minutes | `live.test.ts`, `outage.test.ts` |
 | The provider sends under half of the aircraft | We keep the last picture for up to 10 minutes, because the sky doesn't empty that fast. After that, half a picture is better than an old one | `airspace.test.ts` |
 | The database is gone or frozen | The CDN goes on with the last answers for up to a day. Who has nothing to look at gets the spare picture. No new positions, because without the database nobody can claim a poll | `outage.db.test.ts`, `live-feed.test.ts` |
-| A copy of the API vanishes during a poll | The credits stay counted, and 35 seconds later another copy may try | `feed.test.ts` |
+| A copy of the API vanishes during a poll, or the database does | The credits stay counted. Everybody waits until 35 seconds after the poll began, then another may try | `feed.test.ts`, `outage.db.test.ts` |
 | Our API | The page keeps what it has and tries again | `outage.test.ts` |
 
 - **A failure must look like one.** Every answer we can't give is an error that no cache may keep. An empty answer would replace the good one in the CDN.
