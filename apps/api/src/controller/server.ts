@@ -26,20 +26,23 @@ export function createServer(services: Services, options: { logger?: boolean } =
     return live;
   });
 
-  server.get<{ Params: { version: string } }>("/v1/snapshots/:version/world", async (request, reply) => {
-    const found = services.live.world(Number(request.params.version));
-    if (!found) {
-      reply.code(404).header("cache-control", "no-store");
-      return { message: "This version doesn't exist, or is too old" };
-    }
-    reply.headers({
-      "cache-control": "public, max-age=31536000, immutable",
-      "content-type": "application/octet-stream",
-      vary: "accept-encoding",
+  // What belongs to one version never changes, so it can be cached for ever.
+  for (const part of ["world", "callsigns"] as const) {
+    server.get<{ Params: { version: string } }>(`/v1/snapshots/:version/${part}`, async (request, reply) => {
+      const found = services.live[part](Number(request.params.version));
+      if (!found) {
+        reply.code(404).header("cache-control", "no-store");
+        return { message: "This version doesn't exist, or is too old" };
+      }
+      reply.headers({
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-type": "application/octet-stream",
+        vary: "accept-encoding",
+      });
+      if (!acceptsBrotli(request.headers["accept-encoding"])) return reply.send(found.plain);
+      return reply.header("content-encoding", "br").send(found.brotli);
     });
-    if (!acceptsBrotli(request.headers["accept-encoding"])) return reply.send(found.world);
-    return reply.header("content-encoding", "br").send(found.worldBrotli);
-  });
+  }
 
   return server;
 }

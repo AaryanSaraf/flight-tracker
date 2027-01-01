@@ -3,6 +3,7 @@ import { z } from "zod";
 /** Everything the web app and the API must agree on lives in this package. */
 
 export type { SnapshotAircraft } from "./aircraft.ts";
+export { CALLSIGN_LENGTH, encodeCallsigns, readCallsigns } from "./callsigns.ts";
 export {
   aircraftAt,
   encodeSnapshot,

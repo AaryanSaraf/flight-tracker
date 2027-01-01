@@ -1,5 +1,5 @@
 import { brotliDecompressSync } from "node:zlib";
-import { liveSchema, readSnapshot } from "@flight-tracker/contracts";
+import { liveSchema, readCallsigns, readSnapshot } from "@flight-tracker/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { FeedStore } from "../src/data/feed-store.ts";
 import type { PositionProvider } from "../src/data/position-provider.ts";
@@ -106,12 +106,12 @@ test("a picture that can't be read is skipped, and the next one still arrives", 
   expect(warnings).toEqual(["The positions could not be published"]);
 });
 
-describe("GET /v1/snapshots/:version/world", () => {
+describe.each(["world", "callsigns"])("GET /v1/snapshots/:version/%s", (part) => {
   async function serverWithPicture() {
     const server = await createTestApi();
     await server.inject("/v1/live");
     await vi.advanceTimersByTimeAsync(1_000);
-    return { server, url: `/v1/snapshots/${START / 1_000}/world` };
+    return { server, url: `/v1/snapshots/${START / 1_000}/${part}` };
   }
 
   test("can be cached for ever, and is compressed for browsers that can read it", async () => {
@@ -123,7 +123,9 @@ describe("GET /v1/snapshots/:version/world", () => {
       vary: "accept-encoding",
     });
     expect(plain.headers["content-encoding"]).toBeUndefined();
-    expect(readSnapshot(Uint8Array.from(plain.rawPayload).buffer).count).toBe(50);
+    const { buffer } = Uint8Array.from(plain.rawPayload);
+    if (part === "world") expect(readSnapshot(buffer).count).toBe(50);
+    else expect(readCallsigns(buffer, 50)).toHaveLength(400);
 
     const small = await server.inject({ url, headers: { "accept-encoding": "gzip, deflate, br, zstd" } });
     expect(small.headers["content-encoding"]).toBe("br");
@@ -137,7 +139,7 @@ describe("GET /v1/snapshots/:version/world", () => {
     "version %s is not found, and that isn't cached",
     async (version) => {
       const { server } = await serverWithPicture();
-      const response = await server.inject(`/v1/snapshots/${version}/world`);
+      const response = await server.inject(`/v1/snapshots/${version}/${part}`);
       expect([response.statusCode, response.headers["cache-control"]]).toEqual([404, "no-store"]);
     },
   );

@@ -1,5 +1,5 @@
 import { brotliCompressSync, constants } from "node:zlib";
-import { encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
+import { encodeCallsigns, encodeSnapshot, readSnapshot } from "@flight-tracker/contracts";
 import type { Positions } from "../../../data/position-provider.ts";
 
 /**
@@ -12,16 +12,18 @@ const CLOCK_TOLERANCE_SECONDS = 5 * 60;
 /** A viewer may ask for a version just after the next one appears, so a few stay available. */
 const VERSIONS_KEPT = 5;
 
+/** Encoded once, for every viewer. */
+export type SharedFile = { plain: Buffer<ArrayBuffer>; brotli: Buffer<ArrayBuffer> };
+
 /** The world at one moment. Never changes once it exists, so anyone may cache it for ever. */
 export type Version = {
   /** The observation time in Unix seconds. Unlike a counter, it can't be used twice after a restart. */
   version: number;
   observedAt: number;
-  /** Encoded once, for every viewer. */
-  world: Buffer<ArrayBuffer>;
-  worldBrotli: Buffer<ArrayBuffer>;
-  /** In the same order as the aircraft in `world`. */
+  worldFile: SharedFile;
+  /** In the same order as the aircraft in `worldFile`. */
   callsigns: readonly string[];
+  callsignFile: SharedFile;
 };
 
 export type Airspace = {
@@ -32,6 +34,12 @@ export type Airspace = {
   current(): Version | null;
   find(version: number): Version | null;
 };
+
+const share = (bytes: Uint8Array<ArrayBuffer>): SharedFile => ({
+  plain: Buffer.from(bytes.buffer),
+  // Higher levels make it no smaller until the last, which takes 250 times as long. See docs/PERF.md.
+  brotli: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
+});
 
 export function createAirspace(): Airspace {
   let versions: Version[] = [];
@@ -44,10 +52,9 @@ export function createAirspace(): Airspace {
     const added: Version = {
       version: observedAt,
       observedAt,
-      world: Buffer.from(world.buffer),
-      // Higher levels make it no smaller until the last, which takes 250 times as long. See docs/PERF.md.
-      worldBrotli: brotliCompressSync(world, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
+      worldFile: share(world),
       callsigns,
+      callsignFile: share(encodeCallsigns(callsigns)),
     };
     versions = [added, ...versions].slice(0, VERSIONS_KEPT);
     return added;

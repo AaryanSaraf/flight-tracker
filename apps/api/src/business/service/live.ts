@@ -1,5 +1,5 @@
 import type { Live } from "@flight-tracker/contracts";
-import type { Airspace, Version } from "../modules/airspace/index.ts";
+import type { Airspace, SharedFile } from "../modules/airspace/index.ts";
 import type { Feed } from "../modules/feed/index.ts";
 
 /** How long a poll takes to become a version. OpenSky's answer alone takes about a second. */
@@ -8,7 +8,8 @@ const POLL_SECONDS = 2;
 export type LiveService = {
   /** Tells the feed that someone is watching. Null until the first picture arrives. */
   current(): Live | null;
-  world(version: number): Pick<Version, "world" | "worldBrotli"> | null;
+  world(version: number): SharedFile | null;
+  callsigns(version: number): SharedFile | null;
 };
 
 export function createLiveService(deps: { feed: Feed; airspace: Airspace }): LiveService {
@@ -28,6 +29,7 @@ export function createLiveService(deps: { feed: Feed; airspace: Airspace }): Liv
         source: feed.source,
       };
     },
-    world: (version) => airspace.find(version),
+    world: (version) => airspace.find(version)?.worldFile ?? null,
+    callsigns: (version) => airspace.find(version)?.callsignFile ?? null,
   };
 }

@@ -55,8 +55,11 @@ export function createHistoryService(deps: {
       await attempt("The poll could not be saved", () =>
         store.savePoll(source, { ...poll, aircraft, error: null }),
       );
-      if (version)
-        await attempt("The snapshot could not be saved", () => store.saveSnapshot(source, version));
+      if (!version) return;
+      const { observedAt, worldFile, callsigns } = version;
+      await attempt("The snapshot could not be saved", () =>
+        store.saveSnapshot(source, { observedAt, world: worldFile.plain, callsigns }),
+      );
     },
   };
 }
