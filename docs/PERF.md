@@ -171,9 +171,20 @@ It is a little slower than the single process below, which has everything in mem
 | | Requests | Data |
 | --- | --- | --- |
 | Opening the page and looking for 12 seconds | 19 | 0.5 MB |
-| Then 6 drags, 24 steps of zooming and 18 clicks | 130 | 0.9 MB |
+| Opening it and choosing one flight, on Vercel | about 105 | not measured |
+| Opening it, then 6 drags, 24 steps of zooming and 18 clicks | 130 | 0.9 MB |
 
-Not measured: Vercel itself.
+Choosing a flight moves the camera close to it, and about 80 of those requests are pieces of finer land. Browsers keep them for a year.
+
+**On Vercel**, asked a few times from far outside Europe on 2027-01-02:
+
+| | Time |
+| --- | --- |
+| An answer from the CDN | usually 40 to 90 ms, once 1.1 s |
+| One that had to come from the API in Frankfurt | 180 to 490 ms |
+| From opening the page to the first aircraft data | 2.1 s |
+
+Not measured: a crowd on Vercel, and how long a copy of the API takes to start.
 
 ## Under load, as one process
 

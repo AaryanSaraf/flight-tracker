@@ -59,6 +59,7 @@ jobs:
       - run: pnpm dlx vercel@69.12.0 build --yes
       # It has to start from what was built, where the files it reads may be missing.
       - run: node scripts/unpack-vercel.mjs
+      - run: VERCEL=1 timeout 20 node scripts/check-vercel-start.mjs .vercel/output/services/api/functions/index.func/apps/api/src/main.mjs
       - run: pnpm db:up
       - run: |
           # Vercel's own module loader can't do this either.

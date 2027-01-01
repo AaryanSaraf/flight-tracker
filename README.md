@@ -2,7 +2,7 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-Watch the world's aircraft, search for a flight, airline or airport, and see where a flight comes from and goes to. The version on Vercel shows **simulated** aircraft. For real ones, run it on your own computer: showing them to the public needs OpenSky's permission, which this project doesn't have yet.
+Watch the world's aircraft, search for a flight, airline or airport, and see where a flight comes from and goes to. **[Open it](https://flight-tracker-indol-nine.vercel.app).** The version on Vercel shows **simulated** aircraft. For real ones, run it on your own computer: showing them to the public needs OpenSky's permission, which this project doesn't have yet.
 
 ## Two architectures
 

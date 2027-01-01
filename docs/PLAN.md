@@ -11,7 +11,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 | **4. Flight details** (done) | Selection panel, route, path, list and search, in the reference's design | Works with a keyboard. Unknown routes are handled. Typing in search sends no requests |
 | **5. Under pressure** (done) | Load tests and failure drills | 1,000 requests a second per process. Provider down for an hour, and the page stays useful |
 | **6. Launch** (done, on the `railway` branch) | A container that can go online | It builds, starts and answers in CI |
-| **7. Vercel** (online version, in progress) | The same site without a long-running process, online with simulated aircraft | 50 copies cause one poll. Two copies give the same answers. The public address shows aircraft |
+| **7. Vercel** (online) | The same site without a long-running process, online with simulated aircraft | 50 copies cause one poll. Two copies give the same answers. The public address shows aircraft |
 
 ## Phase 0: done
 
@@ -127,9 +127,11 @@ It has never been put online. Everything below is about that branch, which stays
 - [x] A daily refresh of airlines and routes, and a spare picture outside the database
 - [x] The page knows how old an answer is, and is patient when nothing new comes
 - [x] CI builds what Vercel builds, and starts it
-- [ ] Online with simulated aircraft
-- [ ] Checked there: the caches, the time it takes to start, and the spare picture with the database off
-- [ ] Checked on a phone, in Safari and in Firefox
+- [x] Online with simulated aircraft, at [flight-tracker-indol-nine.vercel.app](https://flight-tracker-indol-nine.vercel.app)
+- [x] Checked there: the data, the caches, the secret, and the page in Chrome at the size of a desktop and a phone
+- [ ] The spare picture, which needs a Blob store
+- [ ] The first daily refresh
+- [ ] Checked on a real phone, in Safari and in Firefox
 - [ ] Real aircraft, with OpenSky's permission
 
 ## After phase 6: changes you asked for

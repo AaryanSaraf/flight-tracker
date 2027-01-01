@@ -1,5 +1,7 @@
 # Launch
 
+The site is at [flight-tracker-indol-nine.vercel.app](https://flight-tracker-indol-nine.vercel.app), with simulated aircraft.
+
 How the site goes online on Vercel, and how to run it there. The page and the API are two services of one Vercel project, described in [vercel.json](../vercel.json). The steps for Railway are on the [`railway`](https://github.com/AaryanSaraf/flight-tracker/blob/railway/docs/LAUNCH.md) branch.
 
 ## Before the public can see real aircraft
@@ -48,13 +50,15 @@ curl -s $SITE/api/v1/refresh                      # refused, without the secret
 
 | What | Limit | What that means here |
 | --- | --- | --- |
-| Vercel: requests | 1,000,000 a month | 52,000 short visits with 19 requests each, or 7,700 very active ones with 130 |
+| Vercel: requests | 1,000,000 a month | 52,000 visits that only look (19 requests), 9,500 that choose a flight (about 105), or 7,700 very active ones (130) |
 | Vercel: data sent | 100 GB a month | A very active visit takes 0.9 MB |
 | Vercel: Blob | 2,000 writes a month | One every half hour makes 1,440 at most |
 | Vercel: schedules | Once a day | Enough for the airlines and routes |
 | Neon: time in use | About 400 hours a month at the smallest size | It sleeps after 5 minutes without visitors. Somebody watching day and night would use it up in 17 days |
 | Neon: data sent | 5 GB a month | Each version is read once by each region of the CDN that needs it |
 | Neon: storage | 1 GB | Real aircraft's airlines, airports, routes and types take 130 MB, and 199 MB while refreshing |
+
+Credits that are left in the evening are spent before midnight UTC, so updates then come every few seconds. That uses more of everything.
 
 Past a limit, that service pauses until the next month. There is no bill. Limits are from 2027-01-02.
 
@@ -63,6 +67,13 @@ Past a limit, that service pauses until the next month. There is no bill. Limits
 Only with their licence. First see whether OpenSky answers from there at all. Then set `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET` for production, in the project's settings and nowhere else, then `POSITION_PROVIDER=opensky`, and deploy again. Airlines and routes arrive with the next daily refresh. To have them at once, run the schedule by hand from the project's settings.
 
 **Use one OpenSky copy at a time.** The site and a development copy with `POSITION_PROVIDER=opensky` share the same 4,000 credits a day, and have different databases, so they can't agree on who polls.
+
+## Two things that only fail on Vercel
+
+Both stopped the first versions that went online, and neither happens on your own computer.
+
+- **A library in the old module format can't load one in the new format.** Vercel has its own module loader. CI starts the build with the same limit.
+- **The entry file must not wait for the server to listen.** Vercel connects it only once the file has loaded, so every request hangs, without an error or a log. CI loads the built file with a server that never answers, and it has to finish anyway.
 
 ## Later
 
