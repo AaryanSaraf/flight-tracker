@@ -75,7 +75,7 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
   }
 
   /** An older picture, kept where it can be had without the database. Better than an empty globe. */
-  async function useSpare(signal: AbortSignal) {
+  async function showSpare(signal: AbortSignal) {
     try {
       const { live, world } = spareSchema.parse(await (await get("spare", { signal })).json());
       const snapshot = readSnapshot(Uint8Array.from(atob(world), (letter) => letter.charCodeAt(0)).buffer);
@@ -120,7 +120,7 @@ export function createLiveFeed(options: { fetch?: typeof fetch; page?: () => Pag
         // The reason doesn't change what we do, and the browser's console already shows failed requests.
         wait = Math.min(MAX_WAIT_MS, MIN_WAIT_MS * 2 ** failures++);
         set({ ...state, failing: failures > 1 });
-        if (failures > 1 && !state.latest) await useSpare(stopped.signal);
+        if (failures > 1 && !state.latest) await showSpare(stopped.signal);
       }
       busy = false;
       dueAt = Date.now() + wait;

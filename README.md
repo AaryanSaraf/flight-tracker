@@ -2,7 +2,24 @@
 
 Live aircraft on a 3D globe, built so that upstream cost doesn't grow with the number of viewers.
 
-**Status**: phase 6. Watch the world's aircraft, live or simulated, search for a flight, airline or airport, and see where a flight comes from and goes to. It runs on your own computer.
+Watch the world's aircraft, search for a flight, airline or airport, and see where a flight comes from and goes to. The version on Vercel shows **simulated** aircraft. For real ones, run it on your own computer: showing them to the public needs OpenSky's permission, which this project doesn't have yet.
+
+## Two architectures
+
+The same site is built in two ways, on two branches. The page looks and works the same in both.
+
+| | [`main`](https://github.com/AaryanSaraf/flight-tracker/tree/main), for Vercel | [`railway`](https://github.com/AaryanSaraf/flight-tracker/tree/railway), for Railway |
+| --- | --- | --- |
+| The server | Many short-lived copies, started when somebody asks | One process that never stops |
+| When it asks for new positions | When a visitor asks and an update is due | On a timer, while somebody watches |
+| Who may ask | Whichever copy claims it first, in one database update | There is only one |
+| Credits, last pictures and paths flown | In Postgres, shared by all copies | In memory, with a copy in Postgres |
+| The page's files | On Vercel's CDN | Sent by the same process |
+| If the database is down | The CDN's last picture, or a spare copy. No new positions | New positions keep coming |
+| In a crowd | More copies start, and the CDN answers nearly everybody | One process, tested up to 8,000 requests a second |
+| Goes online as | Two Vercel services, from [vercel.json](vercel.json) | One container, from its `Dockerfile` |
+
+One long-running process suits this site better, because its main job is to do something every 96 seconds. The Vercel version is here to show what changes when a server can't remember anything. [The design](docs/TDD.md#many-copies-and-no-memory) explains how.
 
 ## Run it on your computer
 
@@ -21,6 +38,8 @@ Open http://localhost:3000. You should see a turning globe and between 4,000 and
 Stop it with Ctrl+C, and the database with `pnpm db:down`. What it stored stays.
 
 ### With real aircraft
+
+This is for your own computer only.
 
 1. Make a free account at [OpenSky](https://opensky-network.org) and create an API client on [your account page](https://opensky-network.org/my-opensky/account).
 2. Copy `.env.example` to `.env`. It is never committed.
@@ -50,19 +69,12 @@ pnpm test:db      # needs pnpm db:up
 pnpm e2e          # needs pnpm db:up and Google Chrome
 pnpm perf         # measures the globe on this computer's GPU, for docs/PERF.md
 pnpm load         # measures the API under load, needs pnpm db:up
-pnpm build        # the page as plain files, which the API serves online
+pnpm build        # the page as plain files
 ```
 
 ## Hosting
 
-It isn't online, by choice. It is ready to be: the whole site is one container, and CI builds and starts it on every change.
-
-```bash
-docker build -t flight-tracker .
-docker run --rm -p 8080:8080 -e PORT=8080 flight-tracker   # http://localhost:8080
-```
-
-That runs with simulated aircraft and no database. To keep data, or to show real aircraft, give it a Postgres through `DATABASE_URL`. A public site needs OpenSky's written licence, even if it earns nothing. [docs/LAUNCH.md](docs/LAUNCH.md) has the choices, the costs and the steps for Railway.
+`main` goes online on Vercel, with simulated aircraft. [docs/LAUNCH.md](docs/LAUNCH.md) has the steps, the limits of the free plans, and what real aircraft would need. The steps for Railway are in the same file on the [`railway`](https://github.com/AaryanSaraf/flight-tracker/blob/railway/docs/LAUNCH.md) branch, which has never been put online.
 
 ## Read more
 
