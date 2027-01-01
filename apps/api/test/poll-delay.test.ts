@@ -6,7 +6,7 @@ const openSky = {
   creditsLeft: 4_000,
   secondsUntilRefill: DAY,
   creditsPerPoll: 4,
-  reserve: 0.1,
+  reservedCredits: 400,
   minSeconds: 5,
 };
 
@@ -15,9 +15,13 @@ describe("pollDelaySeconds", () => {
     expect(pollDelaySeconds(openSky)).toBe(96);
   });
 
-  test("never spends more than the allowance over a full day", () => {
-    const polls = DAY / pollDelaySeconds(openSky);
-    expect(polls * openSky.creditsPerPoll).toBeLessThanOrEqual(openSky.creditsLeft * 0.9);
+  test("polling all day leaves the reserve untouched", () => {
+    let { creditsLeft } = openSky;
+    for (let now = 0; now < DAY; ) {
+      creditsLeft -= openSky.creditsPerPoll;
+      now += pollDelaySeconds({ ...openSky, creditsLeft, secondsUntilRefill: DAY - now });
+    }
+    expect(creditsLeft).toBeGreaterThanOrEqual(openSky.reservedCredits);
   });
 
   test("speeds up when idle hours left credits unspent", () => {
