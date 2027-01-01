@@ -29,11 +29,18 @@ function fakeOpenSky(options: { spent?: number; reportsCredits?: boolean; refill
   return { provider, state };
 }
 
-function start(openSky: ReturnType<typeof fakeOpenSky>, memory?: PollMemory) {
+function start(openSky: ReturnType<typeof fakeOpenSky>, known?: Partial<PollMemory>) {
   const results: PollResult[] = [];
+  const memory = known && {
+    lastPollAt: Date.now(),
+    creditsLeft: 4_000,
+    refillAt: null,
+    refusedUntil: null,
+    ...known,
+  };
   const poller = createPoller({
     provider: openSky.provider,
-    onPoll: (result) => results.push(result),
+    onPoll: async (result) => void results.push(result),
     memory,
     random: () => 1,
   });
@@ -177,6 +184,20 @@ describe("when the provider fails", () => {
     expect(asked).toBeLessThanOrEqual(7);
   });
 
+  test("a short refusal doesn't change the pace for the rest of the day", async () => {
+    vi.setSystemTime(MIDNIGHT + 22 * HOUR);
+    const openSky = fakeOpenSky({ spent: 2_000 });
+    const answer = openSky.provider.fetchPositions;
+    openSky.provider.fetchPositions = () => {
+      openSky.provider.fetchPositions = answer;
+      return Promise.reject(new RateLimitedError(60));
+    };
+    const { poller, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
+    await watch(2 * MINUTE);
+    // 1,600 credits over 2 hours is one poll every 18 s.
+    expect((poller.nextPollAt() ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(20_000);
+  });
+
   test("a failed poll that wasn't charged doesn't look like a refill", async () => {
     vi.setSystemTime(MIDNIGHT + 12 * HOUR);
     const openSky = fakeOpenSky({ spent: 2_000 });
@@ -211,6 +232,19 @@ describe("after a restart", () => {
     expect(poller.nextPollAt()).toBe(Date.now() + 86_000);
   });
 
+  test("remembers when the credits really come back, and how long it was told to wait", async () => {
+    vi.setSystemTime(MIDNIGHT + 7 * HOUR);
+    const learned = { lastPollAt: Date.now(), creditsLeft: 4_000, refillAt: MIDNIGHT + 30 * HOUR };
+    const paced = start(fakeOpenSky(), learned).poller;
+    paced.wake();
+    // 3,600 credits over the 23 hours until the real refill, not the 17 until midnight.
+    expect(((paced.nextPollAt() ?? 0) - Date.now()) / 1_000).toBeCloseTo(92, 0);
+
+    const refused = start(fakeOpenSky(), { ...learned, refusedUntil: Date.now() + 30_000 }).poller;
+    refused.wake();
+    expect(refused.nextPollAt()).toBe(Date.now() + 30_000);
+  });
+
   test("knows that yesterday's credits came back", async () => {
     vi.setSystemTime(MIDNIGHT + 12 * HOUR);
     const openSky = fakeOpenSky();
@@ -224,8 +258,18 @@ test("nothing happens after it is stopped", async () => {
   const openSky = fakeOpenSky();
   const { poller, watch } = start(openSky);
   await watch(MINUTE);
-  poller.stop();
+  await poller.stop();
   await watch(HOUR);
   expect(openSky.state.polls).toHaveLength(1);
   expect(poller.nextPollAt()).toBeNull();
+});
+
+test("stopping during a poll still reports it, because it may have been charged", async () => {
+  const openSky = fakeOpenSky();
+  openSky.provider.fetchPositions = () => new Promise(() => {}); // ignores the signal, too
+  const { poller, results } = start(openSky);
+  poller.wake();
+  await vi.advanceTimersByTimeAsync(500);
+  await poller.stop();
+  expect(results).toMatchObject([{ startedAt: MIDNIGHT, creditsLeft: 3_996 }]);
 });

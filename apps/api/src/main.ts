@@ -40,7 +40,7 @@ const history = createHistoryService({
 });
 const feed = createFeed({
   provider,
-  onPoll: (result) => void history.record(result),
+  onPoll: history.record,
   memory: await history.restore(),
 });
 const server = createServer(
@@ -49,7 +49,7 @@ const server = createServer(
 );
 
 server.addHook("onClose", async () => {
-  feed.stop();
+  await feed.stop();
   await database.close();
 });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

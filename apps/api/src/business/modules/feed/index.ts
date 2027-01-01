@@ -14,7 +14,7 @@ export type Feed = Poller & {
 
 export function createFeed(options: {
   provider: PositionProvider;
-  onPoll: (result: PollResult) => void;
+  onPoll: (result: PollResult) => Promise<void>;
   memory?: PollMemory | undefined;
 }): Feed {
   const { name, allowance } = options.provider;

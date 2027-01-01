@@ -46,6 +46,16 @@ test("leaves out addresses a ground station made up", async () => {
   expect(aircraft.map((one) => one.icao24)).toEqual(["3c6444"]);
 });
 
+test.each([[[]], [[{ hex: "3c6444", latitude: 50 }]]])(
+  "treats %j as a failure, not as an empty sky",
+  async (ac) => {
+    const internet = fakeFetch(Response.json({ now: 1_798_793_926_500, ac }));
+    await expect(createAdsbLol({ fetch: internet.fetch }).fetchPositions(never)).rejects.toThrow(
+      /no usable aircraft/,
+    );
+  },
+);
+
 test("says how long to wait when the requests are used up", async () => {
   const internet = fakeFetch(new Response("", { status: 429, headers: { "x-ratelimit-reset": "54074" } }));
   await expect(createAdsbLol({ fetch: internet.fetch }).fetchPositions(never)).rejects.toMatchObject({

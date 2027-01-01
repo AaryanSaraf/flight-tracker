@@ -57,7 +57,7 @@ This is your second diagram, top to bottom. For the third, I read `service` as t
 - **Trust the provider's count.** `X-Rate-Limit-Remaining` replaces our own estimate after every response.
 - **Hold back a fixed 400 credits**, not a share of what is left. A share shrinks with every poll, and a simulated day spent 3,992 credits that way.
 - **Learn when credits come back.** OpenSky says "daily" but not when. We assume midnight UTC until the count jumps up or a 429 tells us, and look once an hour even with nothing to spare.
-- **Remember across restarts.** The last poll is stored, so restarting over and over can't spend credits.
+- **Remember across restarts.** The last poll and what it taught us are stored, and stopping waits for a poll that is under way, so restarting over and over can't spend credits.
 - **One poller.** We run one API process. Before there is a second, a Postgres advisory lock has to pick who polls. Until then two would still stay within the allowance, because both follow the provider's count.
 - **On failure**: wait 10 s, then twice as long each time up to 10 minutes, with random variation. Never sooner than the budget allows. A 429 waits exactly as long as `X-Rate-Limit-Retry-After-Seconds` says. Viewers keep the last snapshot and see its age.
 - **Tokens** last 30 minutes. Refresh shortly before expiry, and share one refresh between callers.

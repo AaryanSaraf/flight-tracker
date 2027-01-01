@@ -64,9 +64,12 @@ export function createAdsbLol(
       }
       if (!response.ok) throw new Error(`adsb.lol answered with status ${response.status}`);
       const { now, ac } = responseSchema.parse(await response.json());
+      const aircraft = ac.flatMap((entry) => toAircraft(entry) ?? []);
+      // As with OpenSky: an outage or a changed format must not clear everyone's globe.
+      if (aircraft.length === 0) throw new Error("adsb.lol sent no usable aircraft");
       return {
         observedAt: Math.floor(now / 1_000),
-        aircraft: ac.flatMap((entry) => toAircraft(entry) ?? []),
+        aircraft,
         creditsLeft: numberHeader(response, "x-ratelimit-remaining"),
       };
     },

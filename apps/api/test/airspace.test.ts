@@ -52,6 +52,13 @@ test("ignores a picture that isn't newer, so a version never changes", () => {
   expect(airspace.current()).toBe(first);
 });
 
+test("refuses a picture from the future, which would block every one after it", () => {
+  const airspace = createAirspace();
+  const now = Math.floor(Date.now() / 1_000);
+  expect(() => airspace.publish(at(now + 86_400, {}))).toThrow(/future/);
+  expect(airspace.publish(at(now + 60, {})), "a clock that is a little off is fine").not.toBeNull();
+});
+
 test("keeps the last few versions, not all of them", () => {
   const airspace = createAirspace();
   for (let time = 1; time <= 8; time++) airspace.publish(at(time, {}));

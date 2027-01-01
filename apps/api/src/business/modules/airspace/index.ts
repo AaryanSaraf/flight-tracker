@@ -7,6 +7,8 @@ import type { Positions } from "../../../data/position-provider.ts";
  * is a guess, and it is also the oldest age the snapshot format can hold.
  */
 const OLDEST_POSITION_SECONDS = 255;
+/** How far a provider's clock may run ahead of ours. Anything later would block every picture after it. */
+const CLOCK_TOLERANCE_SECONDS = 5 * 60;
 /** A viewer may ask for a version just after the next one appears, so a few stay available. */
 const VERSIONS_KEPT = 5;
 
@@ -23,7 +25,7 @@ export type Version = {
 };
 
 export type Airspace = {
-  /** Makes a new version. Null if the picture isn't newer than the one we have. */
+  /** Makes a new version. Null if the picture isn't newer than the one we have. Throws if it's from the future. */
   publish(positions: Positions): Version | null;
   /** Brings back a version saved before a restart. Throws if it can't be read any more. */
   restore(saved: { world: Uint8Array; callsigns: readonly string[] }): void;
@@ -35,6 +37,10 @@ export function createAirspace(): Airspace {
   let versions: Version[] = [];
 
   function add(observedAt: number, world: Uint8Array<ArrayBuffer>, callsigns: readonly string[]): Version {
+    const secondsAhead = observedAt - Date.now() / 1_000;
+    if (secondsAhead > CLOCK_TOLERANCE_SECONDS) {
+      throw new Error(`This picture is from ${Math.round(secondsAhead)} seconds in the future`);
+    }
     const added: Version = {
       version: observedAt,
       observedAt,

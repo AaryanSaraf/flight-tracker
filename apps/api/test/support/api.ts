@@ -35,13 +35,13 @@ export async function createTestApi(
   });
   const feed = createFeed({
     provider,
-    onPoll: (result) => void history.record(result),
+    onPoll: history.record,
     memory: await history.restore(),
   });
   const server = createServer({
     status: createStatusService({ feed, database: { ping } }),
     live: createLiveService({ feed, airspace }),
   });
-  server.addHook("onClose", async () => feed.stop());
+  server.addHook("onClose", () => feed.stop());
   return server;
 }

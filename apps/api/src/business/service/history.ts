@@ -34,11 +34,12 @@ export function createHistoryService(deps: {
         if (saved) airspace.restore(saved);
       });
       const poll = await attempt("The last poll could not be read", () => store.lastPoll(source));
-      return poll ? { lastPollAt: poll.startedAt, creditsLeft: poll.creditsLeft } : undefined;
+      if (!poll) return undefined;
+      const { startedAt, ...learned } = poll;
+      return { lastPollAt: startedAt, ...learned };
     },
 
-    async record({ startedAt, durationMs, creditsLeft, outcome }) {
-      const poll = { startedAt, durationMs, creditsLeft };
+    async record({ outcome, ...poll }) {
       if ("error" in outcome) {
         warn(outcome.error, "Polling for positions failed");
         await attempt("The poll could not be saved", () =>

@@ -50,6 +50,8 @@ export function createDatabase(url: string): Database {
     query: async (text, values) => (await pool.query(text, values)).rows,
     async migrate() {
       const client = await pool.connect();
+      // While we hold a connection the pool doesn't listen for its errors, and an unheard one ends the process.
+      client.on("error", () => {});
       try {
         await client.query("begin");
         await applyMigrations(client);
