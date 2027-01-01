@@ -63,7 +63,7 @@ OpenSky gives positions, not flights. The rest comes from four public files, whi
 ## Limits
 
 - **Upstream budget**: 4,000 OpenSky credits a day. A global snapshot costs 4, so at most 1,000 a day.
-- **Licence**: OpenSky's API is for research and non-commercial use. Ads or paid features would need a licence. adsb.lol's data is ODbL and Mictronics' is ODC-By, so the page names both. The aircraft file also holds private owners' names, which we never read.
+- **Licence**: OpenSky's API is for non-profit research and education. A live public site needs their written licence, even without ads or paid features. [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft) has the choices. adsb.lol's data is ODbL and Mictronics' is ODC-By, so the page names both. The aircraft file also holds private owners' names, which we never read.
 
 ## Targets
 

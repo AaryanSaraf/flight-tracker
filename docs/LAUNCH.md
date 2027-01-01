@@ -4,14 +4,30 @@ How the site goes online, and how to run it there. It is one container, built fr
 
 ## Before the public can see real aircraft
 
-OpenSky's documentation says two things that only the owner of the account can decide about:
+**OpenSky needs a written licence for this, even though the site earns nothing.** Its [terms of use](https://opensky-network.org/about/terms-of-use) allow the API for non-profit research and education. For use in "a live product, service, or automated system" they ask for a written licence, "regardless of the entity's non-profit status". We know these sentences from a web search, because the page refuses automated readers. Read it before relying on them. Running OpenSky on your own computer to learn from it is a different matter.
 
-- The live API is "for research and non-commercial purposes". **Read their terms of use** in a browser, since their site refuses automated readers. One other site says that a live public product needs their written permission. We could not confirm that.
-- "We may block AWS and other hyperscalers", and they don't want to be asked for exceptions. If they refuse our host, move the container or keep the invented aircraft. Don't work around the block.
+OpenSky may also block large hosting companies, and doesn't want to be asked for exceptions from that. Don't work around a block.
 
-So the site first goes online with invented aircraft, and says so on the page.
+| Aircraft | May the public see them? | |
+| --- | --- | --- |
+| Invented | Yes | What the site starts with. The page says that they are simulated |
+| Real, from adsb.lol | Yes, with their name on the page. The licence is ODbL 1.0 | One circle of 250 nautical miles, by default around Frankfurt. `POSITION_PROVIDER=adsblol` |
+| Real, from OpenSky | Only with their written licence | The whole world |
+
+## Which Railway plan
+
+| | Free | Hobby, $5 a month |
+| --- | --- | --- |
+| Projects | 1 | 50 |
+| Databases | One volume of 0.5 GB for everything | 5 GB each |
+| When nobody visits | Sleeps after 5 to 10 minutes. The first visit after that waits, and can fail once | Always on |
+| Enough for | Invented aircraft, without a database | Everything |
+
+**Real aircraft need Hobby.** Their airlines, airports, routes and types take 130 MB, up to 199 MB while they are refreshed, and each refresh writes another 265 MB to Postgres' log. That is too close to 0.5 GB. Invented aircraft need no database: the site runs without one, and logs a warning with each update.
 
 ## First time
+
+For Hobby. On the Free plan, leave out the database and its variable, and use the one project there is.
 
 ```bash
 railway login
@@ -42,9 +58,9 @@ curl -s $SITE/api/v1/live                         # a version
 curl -sI $SITE/ | grep -i x-cache                 # HIT the second time
 ```
 
-## Real aircraft
+## Real aircraft from OpenSky
 
-First see whether OpenSky answers this host at all. This asks without an account, so it costs none of our credits. `railway ssh --service site` opens a shell on the host, and there:
+Only with their licence. First see whether OpenSky answers this host at all. This asks without an account, so it costs none of our credits. `railway ssh --service site` opens a shell on the host, and there:
 
 ```bash
 node -e 'for (const url of ["https://auth.opensky-network.org/auth/realms/opensky-network/.well-known/openid-configuration", "https://opensky-network.org/api/states/all?lamin=46.9&lomin=7.4&lamax=47&lomax=7.5"]) fetch(url, { signal: AbortSignal.timeout(15000) }).then((r) => console.log(r.status), (e) => console.log("no answer", e.cause?.code ?? e.name))'

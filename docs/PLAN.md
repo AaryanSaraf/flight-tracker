@@ -111,9 +111,7 @@ Each phase ends with something you can see working, and a gate that has to pass 
 - [x] Tried here with an empty database: it creates its tables, comes back with the same picture after a restart, and stops when asked
 - [x] The steps, costs and risks, in [LAUNCH.md](LAUNCH.md)
 - [ ] Online with invented aircraft
-- [ ] OpenSky asked from the host
-- [ ] OpenSky's terms read by the owner of the account
-- [ ] Online with real aircraft
+- [ ] Online with real aircraft, from adsb.lol or with a licence from OpenSky
 - [ ] Checked on a phone, in Safari and in Firefox, which needs the public address
 
 **Gate**: your approval, twice. Once for going online, and once for real aircraft.
@@ -160,5 +158,5 @@ A task that depends on another waits until you merge the first one, so expect to
 
 ## Open questions for you
 
-1. **Where will it run?** Everything is prepared for Railway, and the container runs anywhere else too. OpenSky has to be asked from there before it is final.
-2. **May a public page show OpenSky's live data?** Only you can read and accept their terms. See [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft).
+1. **Where will it run?** Everything is prepared for Railway, and the container runs anywhere else too. The Free plan is enough for invented aircraft only.
+2. **Which real aircraft, if any?** OpenSky asks for a written licence for a live site, even a non-profit one. adsb.lol allows it, but shows one region. See [LAUNCH.md](LAUNCH.md#before-the-public-can-see-real-aircraft).
