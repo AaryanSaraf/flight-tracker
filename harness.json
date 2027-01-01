@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "base_branch": "main",
+  "setup": "pnpm install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "run": "pnpm run typecheck",
+      "fast": true
+    },
+    {
+      "name": "lint",
+      "run": "pnpm run lint",
+      "fast": true
+    },
+    {
+      "name": "boundaries",
+      "run": "pnpm run boundaries",
+      "fast": true
+    },
+    {
+      "name": "test",
+      "run": "pnpm run test",
+      "fast": false
+    }
+  ],
+  "protected_paths": [
+    "harness.json",
+    "tasks.json",
+    ".claude/**",
+    ".github/workflows/**",
+    "tsconfig.base.json",
+    "biome.json",
+    "vitest.config.ts",
+    ".dependency-cruiser.cjs",
+    "vitest.db.config.ts",
+    "apps/web/playwright.config.ts",
+    "apps/api/test/fixtures/boundaries/**"
+  ]
+}

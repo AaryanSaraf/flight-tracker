@@ -1,0 +1,224 @@
+# Technical design
+
+Read [SPEC.md](SPEC.md) first for what we are building. [PLAN.md](PLAN.md) has the order of work.
+
+## The main idea
+
+The obvious design is that each browser asks our server, and our server asks OpenSky. A global snapshot costs 4 credits and we get 4,000 a day, so 1,000 viewers refreshing once a second would spend **the whole day's budget in one second**.
+
+So the two sides are cut apart:
+
+```
+ OpenSky ──(one poller, ~96 s apart)──▶ API ──(immutable files)──▶ CDN ──▶ browsers
+            cost set by the budget             cost set by the            each one moves the
+            never by viewers                   number of updates          aircraft itself, 60x a second
+```
+
+- **Upstream**: one poller, paced by the credits left. Viewers can wake it, but never make it poll faster.
+- **Delivery**: each update becomes a file that never changes, so caches serve it, not us.
+- **Motion**: the browser works out where each aircraft is between updates from its speed and heading.
+
+Why 96 seconds is fine: 4,000 credits less a 10% reserve buys 900 polls a day. An airliner at 480 knots covers 24 km in 96 s, which is about 1 pixel on the default view (the globe is 622 px across). Zoomed in, it is many pixels, which is why motion is predicted in the browser.
+
+## Layers and modules
+
+```
+apps/web                    frontend
+apps/api/src
+  controller/               HTTP only: parse, call a service, set cache headers
+  business/
+    service/                combines modules to answer one use case
+    modules/feed/           getting data: which provider, when to poll, what we can afford
+    modules/airspace/       the live picture: versions, encoding, tiles          (phase 1)
+    modules/flights/        who an aircraft is: callsign, airline, route, path   (phase 4)
+  data/                     Postgres and provider clients: read, create, update, delete
+  main.ts                   builds every part and connects them
+packages/contracts          shapes the web app and API share
+```
+
+This is your second diagram, top to bottom. For the third, I read `service` as the layer that combines modules, `DB` as data access, and `harness` and `docker` as that example app's own modules. Ours are `feed`, `airspace` and `flights`.
+
+**How modules plug together**
+
+- A module's `index.ts` is its front door. Everything else in its folder is private.
+- To **ask** something, import the other module's `index.ts`.
+- To **announce** something, the module takes a callback when it is created, such as `onSnapshot`, and a service or `main.ts` connects it. `feed` never knows that `airspace` exists.
+- Modules receive their data clients when they are created, so tests pass in simple fakes.
+
+**The rules are enforced, not just written down.** `pnpm boundaries` fails if a controller skips the service layer, a module reaches into another's files, SQL appears outside `data/`, or anything forms a cycle. A test breaks each rule on purpose to prove the check catches it.
+
+## How data flows
+
+### 1. Polling upstream (`feed`)
+
+`pollDelaySeconds` spreads the credits left over the time left. It corrects itself: if nobody watched for 20 hours, the remaining 4 hours can poll every 16 s instead of 96. It exists already, in [poll-delay.ts](../apps/api/src/business/modules/feed/poll-delay.ts).
+
+- **Stop when nobody is watching.** No request for the current version in 5 minutes means no polling. The next visitor gets the last snapshot with its age and wakes the poller, which still polls only when the budget allows.
+- **Trust the provider's count.** `X-Rate-Limit-Remaining` replaces our own estimate after every response.
+- **One poller.** With several API instances, a Postgres advisory lock picks who polls.
+- **On failure**: wait longer each time with random variation, then stop calling for a while (a circuit breaker). A 429 waits exactly as long as `X-Rate-Limit-Retry-After-Seconds` says. Viewers keep the last snapshot and see its age.
+- **Tokens** last 30 minutes. Refresh shortly before expiry, and share one refresh between callers.
+
+**Providers** share one interface:
+
+| Provider | Use | Limits |
+| --- | --- | --- |
+| `simulated` | Tests, offline work, unattended runs. Same seed, same flights | none |
+| `opensky` | Live, worldwide | 4,000 credits a day |
+| `adsblol` | Live, one region at a time (250 nautical mile circle) | 500 requests a day without a key |
+
+adsb.lol can't replace OpenSky worldwide: covering the Earth in circles that size takes over 750 requests per update.
+
+### 2. Building an update (`airspace`)
+
+Each poll produces a numbered version, encoded once in a compact binary format: 16 bytes per aircraft.
+
+| Field | Bytes | Precision |
+| --- | --- | --- |
+| Aircraft address | 3 | exact |
+| Latitude, longitude | 3 + 3 | about 2 m |
+| Altitude | 2 | 25 ft |
+| Heading | 1 | 1.4° |
+| Ground speed | 1 | 4 knots |
+| Climb rate | 1 | 128 ft/min |
+| Age of the position | 1 | 1 s |
+| Flags, such as on the ground | 1 | |
+
+10,000 aircraft make 160 KB before compression. As a comparison, adsb.lol's JSON measured 604 bytes per aircraft, or about 6 MB. Values are stored column by column (all latitudes, then all longitudes), because similar neighbours compress better and the GPU can read the columns directly.
+
+**Callsigns are not in this format.** The GPU doesn't need them, and they would add 8 bytes to the 16. Each version keeps its callsigns beside it, in the same order, for [the lookup](#5-finding-a-flight-flights).
+
+### 3. Delivery
+
+| Request | Caching | Why |
+| --- | --- | --- |
+| `GET /v1/live` returns `{ version, observedAt, nextUpdateAt }` | A few seconds, shared | The only thing that changes |
+| `GET /v1/snapshots/:version/world` | One year, `immutable` | A version never changes, so there is nothing to invalidate |
+| `GET /v1/snapshots/:version/tiles/:tile` | One year, `immutable` | Extra detail for the area in view |
+| `GET /v1/snapshots/:version/callsigns` | One year, `immutable` | The lookup that search and the list use |
+| `GET /v1/aircraft/:icao24` | Minutes, serve stale while refreshing | Changes rarely |
+
+`nextUpdateAt` tells the browser when to ask again, so it makes one well-timed request per update instead of guessing. It adds a random 0 to 3 seconds, or every viewer would ask at the same moment.
+
+### 4. Drawing 10,000 aircraft
+
+- **One draw call.** All aircraft share one shape, drawn with GPU instancing.
+- **The GPU does the moving.** Position, heading, speed and time are uploaded once per update. The vertex shader moves each aircraft along its path every frame, so JavaScript does no work per aircraft per frame.
+- **No teleporting.** When an update arrives, each aircraft glides from its predicted position to the real one over about a second.
+- **React stays out of it.** Aircraft live in typed arrays, never in component state.
+
+### 5. Finding a flight (`flights`)
+
+Search runs in the browser. The API sends one lookup per version, and every keystroke is answered from it without a request.
+
+**What the lookup holds**, in the same order as that version's aircraft:
+
+| Part | Size for 10,000 aircraft |
+| --- | --- |
+| Callsign, 8 characters | 80 KB |
+| Origin and destination, as positions in the airport table. 0 means unknown | 40 KB |
+| Airports in use: codes, name, city | About 1,650 rows |
+| Airlines in use: codes, name | Not measured |
+
+Without the airline table, that compressed to 92 KB in a test with 10,000 callsigns picked at random from the route file.
+
+**How it is built.** `airspace` has the callsigns and `flights` has the airlines and routes, so a service combines them once per version. Routes come from adsb.lol's single file, fetched once a day, so neither a search nor a new version causes an outside request.
+
+**When it is downloaded.** After the first aircraft are drawn, so it never delays them. After that, only while someone is using search or the list. A callsign rarely changes in flight, so an older lookup still works for aircraft it already knows, matched by address.
+
+**How a flight number becomes a callsign.** `EK412` splits into `EK` and `412`, and the airline table turns `EK` into `UAE`. Two details matter:
+
+- 309 of the 990 two-letter codes belong to more than one airline, so try them all and show every match.
+- Compare numbers without leading zeros: AF008 is filed as AFR8.
+
+**How matches stand out.** Each aircraft has one brightness value on the GPU. It is rewritten when the search or the version changes, never per frame.
+
+**If the lookup fails**, the globe keeps working and the search box says search is unavailable.
+
+### 6. Turning by itself
+
+- **The camera moves, not the Earth**, so aircraft positions need no extra work.
+- **Turn by elapsed time.** The `autoRotate` built into our globe controls turns a fixed amount per frame, so a 120 Hz screen would spin twice as fast as a 60 Hz one. We move the camera ourselves.
+- **One rule decides.** It turns when the speed isn't off, the last input was over 10 seconds ago, nothing is selected, no search is active, and the view isn't zoomed in. Keep this as a plain function, so it is tested without a browser.
+- **No extra downloads.** It only turns at the opening zoom or further out, where the world snapshot is enough and no tiles are needed.
+
+## The optimisation catalogue
+
+Each gets a row in `docs/PERF.md` with before and after numbers. If it doesn't help, it comes out again.
+
+### The ones you named
+
+| Technique | How it applies here | Phase |
+| --- | --- | --- |
+| **Polling** | Two kinds: upstream paced by budget, browser timed by `nextUpdateAt` | 1 |
+| **Caching** | Never-changing versioned files, then CDN, then browser, then an in-memory least-recently-used list of tiles | 1, 3 |
+| **Frustum culling** | See the note below | 3 |
+| **Predictive prefetching** | Work out where the drag or zoom will end from its speed and load those tiles first. Only from our own cache, **never upstream**. Off when the visitor has data saver on | 3 |
+
+**Frustum culling needs a closer look.** three.js already skips objects outside the camera's view, but all aircraft are one object, so it either draws all or none. Testing 10,000 aircraft one by one in JavaScript would likely cost more than letting the GPU discard them. On a globe two other things matter more:
+
+1. **Horizon culling.** Half the aircraft are inside the view but behind the Earth. One dot product in the shader removes them.
+2. **Culling the network, not the drawing.** The view and the horizon together say which tiles are visible, so only those are downloaded.
+
+### The ones that are easy to miss
+
+| Technique | What goes wrong without it | Phase |
+| --- | --- | --- |
+| Sharing one request between simultaneous callers | 500 people click one aircraft and cause 500 lookups | 1 |
+| Knowing the price list | Any box over 400 square degrees costs the same 4 credits as the whole world, so "just the visible area" often saves nothing | 1 |
+| Random delay on timers | Every browser asks in the same second | 1 |
+| Correcting for wrong clocks | A laptop 30 s off draws aircraft 7 km away. Use the server's time | 2 |
+| Caching "not found" | Aircraft with no known type are looked up forever | 4 |
+| Cancelling outdated requests | A fast spin downloads tiles for places already passed | 3 |
+| Pausing when the tab is hidden | Background tabs keep polling, and coming back replays everything missed | 2 |
+| Drawing only when something changed | A still globe drains the battery. A turning globe has to draw every frame, so this helps once it stops | 2 |
+| Preparing land dots in advance | Computing them blocks loading for 321 ms today, and land is one object per country (176) instead of one in total | 2 |
+| Limiting pixel density to 2 | A 3x phone draws 2.25 times the pixels for no visible gain. **Done** | 0 |
+| Same-origin API | Cross-origin requests can need an extra round trip first. **Done** | 0 |
+| Freeing GPU memory | It isn't garbage collected. The globe library's own cleanup freed 4 of 358 resources; ours frees all of them. **Done for the globe** | 0 |
+| Handling the date line and poles | Tiles and paths break at 180° | 3 |
+
+### Not using, and what would change that
+
+| Skipped | Why | Reconsider when |
+| --- | --- | --- |
+| WebSocket or server-sent events | Data changes every 16 to 96 s, and open connections can't be cached by a CDN | Updates come faster than about every 5 s |
+| Search on the server | Every keystroke would be a request, and the browser already needs the callsigns for the list | We search flights that aren't in the air |
+| Redis | One process holds one 160 KB snapshot | More than one API instance needs the same live state |
+| WebGPU | For many copies of one shape, it draws no faster than WebGL | We simulate on the GPU |
+| Storing every position | About 9 million rows a day | We build history playback |
+| Next.js route handlers as the API | The poller needs one long-running process | Never, for the poller |
+
+## Storage
+
+Postgres holds what is slow to fetch or must survive a restart. Tables are added in the phase that first uses them.
+
+| Table | Purpose | Phase |
+| --- | --- | --- |
+| `poll` | Each poll: time, provider, credits left, aircraft count, duration | 1 |
+| `snapshot` | The latest one only, with its callsigns, so a restart isn't empty and doesn't spend credits | 1 |
+| `aircraft` | Type and registration, including "not found", with the date fetched | 4 |
+| `route` | Airports by callsign, replaced once a day from adsb.lol's file | 4 |
+| `airport`, `airline` | Codes, names and cities, for the lookup | 4 |
+
+Some callsigns cover several legs. EK412 is Dubai, Sydney, Christchurch, and 5% of routes are like it. `flights` picks the leg that fits the aircraft's position and heading, and search uses that leg.
+
+## The globe component
+
+It started as Aceternity's globe. What we changed, and why:
+
+- **Kept**: hex-dot land, lighting, atmosphere.
+- **Removed**: demo arcs, points and rings. They create objects per item and change at random.
+- **Fixed**: it built a new scene and camera on every render, locked zoom, and didn't compile with React 19 types.
+- **Pinned**: its installer replaces `@react-three/fiber` with a v10 alpha that `drei` doesn't support. We stay on v9, so **don't re-run `shadcn add @aceternity/globe-demo`**.
+
+## Risks
+
+| Risk | What we know | What we do |
+| --- | --- | --- |
+| **OpenSky is unreachable from the development network** | On 2026-12-31 every connection from this Mac timed out, while six public probes in other countries connected. The cause is unknown | `simulated` and `adsblol` keep work moving. Test from the hosting provider **before** choosing it |
+| OpenSky refuses the hosting provider's address | Not confirmed either way | Same test. The poller can run somewhere else and push snapshots |
+| Coverage gaps over oceans | OpenSky relies on ground receivers | Fade aircraft out as their data ages |
+| Routes missing or wrong | All three samples were found, one only after dropping leading zeros. The share of live aircraft with a route is not measured | Hide the section when unknown, and label airport searches "flights with a known route" |
+| Flight number search finds nothing | 38% of callsigns in the route file contain a letter and usually differ from the ticket number | Suggest searching by airline or airport |
+| 10,000 aircraft is an assumption | Not measured, since OpenSky was unreachable | Record real counts in phase 1 |

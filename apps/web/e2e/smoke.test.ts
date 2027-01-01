@@ -1,0 +1,33 @@
+import { expect, test } from "@playwright/test";
+
+test("the page reaches the database and draws the globe", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+
+  await page.goto("/");
+  await expect(page.getByRole("status")).toHaveText("API connected, database up");
+
+  // The page background is pale, so dark pixels in the middle mean the Earth was really drawn.
+  const canvas = page.locator("canvas");
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(async () => {
+      const png = (await canvas.screenshot()).toString("base64");
+      return page.evaluate(async (data) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        context?.drawImage(image, 0, 0);
+        const size = 100;
+        const pixels = context?.getImageData((image.width - size) / 2, (image.height - size) / 2, size, size);
+        let dark = 0;
+        for (let i = 0; i < (pixels?.data.length ?? 0); i += 4) if ((pixels?.data[i] ?? 255) < 100) dark++;
+        return dark / size ** 2;
+      }, png);
+    }, "share of dark pixels at the centre of the canvas")
+    .toBeGreaterThan(0.3);
+
+  expect(errors).toEqual([]);
+});

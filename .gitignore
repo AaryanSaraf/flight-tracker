@@ -1,0 +1,16 @@
+node_modules/
+.next/
+.next-e2e/
+next-env.d.ts
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+.DS_Store
+.harness/
+
+# Screenshots of other designs. Kept locally, not ours to publish.
+references/
