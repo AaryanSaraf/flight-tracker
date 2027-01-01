@@ -7,17 +7,22 @@
     "build": "next build",
     "start": "next start --port 3000",
     "typecheck": "next typegen && tsc",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "land": "node scripts/prepare-land.ts",
+    "perf": "playwright test --config perf/playwright.config.ts"
   },
   "dependencies": {
     "@flight-tracker/contracts": "workspace:*",
+    "@mapbox/maki": "8.2.0",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
+    "class-variance-authority": "0.7.1",
+    "cn": "0.5.2",
     "next": "16.5.3",
+    "radix-ui": "1.10.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "three": "0.188.0",
-    "three-globe": "2.45.7"
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
@@ -25,6 +30,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.188.0",
+    "h3-js": "4.5.0",
     "tailwindcss": "4.3.5"
   }
 }

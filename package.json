@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:db": "vitest run --config vitest.db.config.ts",
     "e2e": "pnpm --filter web e2e",
+    "perf": "pnpm --filter web perf",
     "build": "pnpm --filter web build"
   },
   "devDependencies": {
