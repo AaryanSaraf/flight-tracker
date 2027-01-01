@@ -2,6 +2,9 @@ import { z } from "zod";
 
 /** Everything the web app and the API must agree on lives in this package. */
 
+export type { SnapshotAircraft } from "./aircraft.ts";
+export { aircraftAt, encodeSnapshot, readSnapshot, type Snapshot } from "./snapshot.ts";
+
 export const statusSchema = z.object({
   database: z.enum(["up", "down"]),
   polling: z.object({
@@ -13,3 +16,16 @@ export const statusSchema = z.object({
 });
 
 export type Status = z.infer<typeof statusSchema>;
+
+export const liveSchema = z.object({
+  /** Names the snapshot to fetch. A version's content never changes, and newer versions are higher. */
+  version: z.number().int().positive(),
+  /** Unix seconds. */
+  observedAt: z.number().int().positive(),
+  /** Unix seconds. Asking again before this finds nothing new. */
+  nextUpdateAt: z.number().int().positive(),
+  /** Shown to visitors: simulated flights must never pass for real ones, and real data needs attribution. */
+  source: z.enum(["simulated", "opensky", "adsblol"]),
+});
+
+export type Live = z.infer<typeof liveSchema>;
