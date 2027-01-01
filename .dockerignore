@@ -1,0 +1,16 @@
+# Only what the image needs. A list of what to leave out would one day miss a secret.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages
+!apps
+**/node_modules
+**/.next
+**/out
+**/.env*
+**/test
+**/e2e
+**/perf
+apps/api/load
