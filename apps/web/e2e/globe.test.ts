@@ -92,9 +92,13 @@ async function hold(page: Page, url: string | RegExp) {
   return release;
 }
 
+/** All the way, in one go. Key by key it takes a slow machine so long that the page sees many short zooms. */
 async function zoomIn(page: Page) {
   const globe = page.getByRole("application", { name: /globe/i });
-  for (let i = 0; i < 80; i++) await globe.press("+");
+  await globe.evaluate((element) => {
+    for (let i = 0; i < 80; i++)
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true }));
+  });
 }
 
 test.describe("with one aircraft, and the globe still", () => {
@@ -206,7 +210,7 @@ test.describe("looking closer", () => {
 
 test("the globe turns by itself, stops when touched, and turns again when asked to", async ({ page }) => {
   // One aircraft over the equator shows which way the globe is facing.
-  await serve(page, 0, { latitude: 30, longitude: -10 });
+  await serve(page, 0, { latitude: 30, longitude: -40 });
   await page.goto("/");
   const aircraftAt = async () => (await findAircraft(page)).right;
   const movedIn = async (ms: number) => {
@@ -223,10 +227,13 @@ test("the globe turns by itself, stops when touched, and turns again when asked 
   await page.waitForTimeout(500);
   expect(Math.abs(await movedIn(1_500))).toBeLessThan(0.5);
 
+  // At this speed, the aircraft could be out of sight before a slow machine has taken a picture.
+  const before = await aircraftAt();
   await page.getByRole("radio", { name: "fast" }).click();
-  expect(await movedIn(1_500)).toBeGreaterThan(5);
+  await page.waitForTimeout(1_500);
   await page.getByRole("radio", { name: "off" }).click();
   await page.waitForTimeout(200);
+  expect((await aircraftAt()) - before).toBeGreaterThan(5);
   expect(Math.abs(await movedIn(1_000))).toBeLessThan(0.5);
 });
 

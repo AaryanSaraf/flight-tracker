@@ -66,14 +66,20 @@ test("foresees where a turn and a zoom will have brought the camera", () => {
   expect(ahead.length()).toBeCloseTo(at(700).length(), 0);
 });
 
-test("expects nothing of a camera that stands still, or did until now", () => {
+test("expects nothing of a camera that stands still", () => {
   const forecast = createForecast(LIMITS, 500);
   const here = above(0, 0, 50);
   forecast(here, 0);
   expect(forecast(here, 60).distanceTo(here)).toBeCloseTo(0);
-  // A key press after a long pause says nothing about a speed.
-  const there = above(0, 3, 50);
-  expect(forecast(there, 5_000).distanceTo(there)).toBeCloseTo(0);
+});
+
+test("measures the speed on slow machines too, and sees almost none in one step after a pause", () => {
+  const slow = createForecast(LIMITS, 1_000);
+  slow(above(0, 0, 50), 0);
+  expect(longitudeOf(slow(above(0, 4, 50), 400))).toBeCloseTo(4 + 10);
+  const paused = createForecast(LIMITS, 1_000);
+  paused(above(0, 0, 50), 0);
+  expect(longitudeOf(paused(above(0, 3, 50), 5_000))).toBeCloseTo(3 + 0.6);
 });
 
 test("never foresees a place the camera can't go", () => {

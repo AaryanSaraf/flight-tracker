@@ -90,6 +90,34 @@ test("what leaves the view for a moment is neither cancelled nor asked for again
   expect(log).toEqual(["ask 1 high", "tile 1"]);
 });
 
+test("zooming in steps doesn't ask again for what each step predicts", async () => {
+  const { loader, log, server } = setup();
+  server.ms = 5_000;
+  for (let step = 0; step < 4; step++) {
+    loader.want(set(), set(1));
+    await vi.advanceTimersByTimeAsync(50);
+    loader.want(set());
+    await vi.advanceTimersByTimeAsync(350);
+    loader.want(set());
+  }
+  expect(log).toEqual(["ask 1 low"]);
+  await vi.advanceTimersByTimeAsync(1_100);
+  loader.want(set());
+  expect(log, "a guess that didn't come true").toEqual(["ask 1 low", "cancel 1"]);
+});
+
+test("what is wanted in one frame only is cancelled too", async () => {
+  const { loader, log, server } = setup();
+  server.ms = 5_000;
+  loader.want(set(1), set(2));
+  await vi.advanceTimersByTimeAsync(300);
+  loader.want(set());
+  expect(log.slice(2)).toEqual(["cancel 1"]);
+  await vi.advanceTimersByTimeAsync(800);
+  loader.want(set());
+  expect(log.slice(2)).toEqual(["cancel 1", "cancel 2"]);
+});
+
 test("a failure is tried again after a while, not at once", async () => {
   const { loader, log, server } = setup();
   server.down = true;

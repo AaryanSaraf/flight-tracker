@@ -51,8 +51,6 @@ export function tilesInView(
 
 /** Long enough to measure a speed by, short enough to notice a change of direction. */
 const SAMPLE_MS = 50;
-/** Without frames for this long, the camera stood still, whatever the next one shows. */
-const PAUSE_MS = 300;
 /** How far to look ahead. docs/PERF.md compares a few. */
 export const LOOK_AHEAD_MS = 1_000;
 /** A quick flick would otherwise predict the far side of the Earth. */
@@ -78,17 +76,15 @@ export function createForecast(
     const elapsed = now - lastAt;
     if (elapsed >= SAMPLE_MS) {
       turn.identity();
-      zoom = 1;
-      if (elapsed < PAUSE_MS) {
-        const steps = lookAheadMs / elapsed;
-        from.copy(last).normalize();
-        to.copy(position).normalize();
-        axis.crossVectors(from, to);
-        if (axis.lengthSq() > 0) {
-          turn.setFromAxisAngle(axis.normalize(), Math.min(MAX_TURN, from.angleTo(to) * steps));
-        }
-        zoom = (position.length() / last.length()) ** steps;
+      // 0 the first time, when there is nothing to compare with.
+      const steps = lookAheadMs / elapsed;
+      from.copy(last).normalize();
+      to.copy(position).normalize();
+      axis.crossVectors(from, to);
+      if (axis.lengthSq() > 0) {
+        turn.setFromAxisAngle(axis.normalize(), Math.min(MAX_TURN, from.angleTo(to) * steps));
       }
+      zoom = (position.length() / last.length()) ** steps;
       last.copy(position);
       lastAt = now;
     }

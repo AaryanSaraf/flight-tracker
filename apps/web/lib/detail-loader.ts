@@ -1,3 +1,5 @@
+import { LOOK_AHEAD_MS } from "./view.ts";
+
 /** Without a limit, a request lost while changing networks would never be tried again. */
 const GIVE_UP_MS = 30_000;
 const RETRY_MS = 5_000;
@@ -7,14 +9,15 @@ const GRACE_MS = 200;
 export type DetailLoader<Key> = {
   /**
    * Call it again whenever the view changes. Loads what is `needed` first and what will be needed `soon`
-   * after that, each once, and cancels anything under way that has been neither for a moment.
+   * after that, each once. Cancels anything under way that left the view a moment ago, or that should have
+   * been in view by now.
    */
   want(needed: ReadonlySet<Key>, soon?: ReadonlySet<Key>): void;
   stop(): void;
 };
 
 type State =
-  | { is: "loading"; request: AbortController; lastWanted: number }
+  | { is: "loading"; request: AbortController; keepUntil: number }
   | { is: "loaded" }
   | { is: "failed"; at: number };
 
@@ -50,9 +53,13 @@ export function createDetailLoader<Key, Value>(options: {
     performance.measure(name, { start, end: performance.now() });
   }
 
+  /** Zooming in steps, each step expects something and each rest doesn't, so a guess gets the time it was about. */
+  const keepUntil = (priority: RequestPriority) =>
+    performance.now() + (priority === "high" ? GRACE_MS : LOOK_AHEAD_MS);
+
   async function start(key: Key, priority: RequestPriority) {
     const request = new AbortController();
-    states.set(key, { is: "loading", request, lastWanted: performance.now() });
+    states.set(key, { is: "loading", request, keepUntil: keepUntil(priority) });
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(GIVE_UP_MS)]);
       const value = await load(key, { signal, priority });
@@ -75,8 +82,9 @@ export function createDetailLoader<Key, Value>(options: {
     want(needed, soon = new Set()) {
       for (const [key, state] of states) {
         if (state.is !== "loading") continue;
-        if (needed.has(key) || soon.has(key)) state.lastWanted = performance.now();
-        if (performance.now() - state.lastWanted <= GRACE_MS) continue;
+        if (needed.has(key)) state.keepUntil = keepUntil("high");
+        else if (soon.has(key)) state.keepUntil = keepUntil("low");
+        if (performance.now() <= state.keepUntil) continue;
         state.request.abort();
         states.delete(key);
       }

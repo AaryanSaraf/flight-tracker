@@ -160,7 +160,7 @@ Closer in, two things appear: callsigns beside the aircraft, and six more land d
 - **Tiles** are bands of 15° of latitude, each cut into as many pieces as fit, so there are no slivers at the poles and nothing special about the date line. [tiles.ts](../apps/web/lib/tiles.ts)
 - **What is in view** is decided by the camera's view and the horizon together, for downloading and for drawing. Tiles nearest the middle come first. [view.ts](../apps/web/lib/view.ts)
 - **Looking ahead.** The camera's turning and zooming speed over the last 50 ms says where it will be in a second. Those tiles are requested too, at low priority. Not for visitors who asked their browser to save data.
-- **Cancelling.** A request for something that has been neither in view nor expected for 200 ms is cancelled. Without that moment of patience, a tile at the edge was asked for, cancelled and asked for again. [detail-loader.ts](../apps/web/lib/detail-loader.ts)
+- **Cancelling.** A request is cancelled 200 ms after its place left the view, or when a guess has not come true within its second. Without that patience, a tile at the edge was asked for, cancelled and asked for again, and so was everything ahead of somebody zooming in step by step. [detail-loader.ts](../apps/web/lib/detail-loader.ts)
 - **The dots don't move.** The finer hexagon grid has a dot exactly where each coarse one is. Only the ones in between are downloaded, and they grow while the others shrink.
 - **Nothing is thrown away.** There are 108 land tiles in all, so a list that drops the least recently used would never have anything to do.
 
