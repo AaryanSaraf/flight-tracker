@@ -7,7 +7,7 @@ describe("GET /v1/status", () => {
     [true, "up"],
     [false, "down"],
   ] as const)("database reachable: %s, reports %s in the agreed shape", async (up, expected) => {
-    const server = await createTestApi({ ping: async () => up });
+    const server = createTestApi({ ping: async () => up });
     const response = await server.inject("/v1/status");
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
@@ -19,7 +19,7 @@ describe("GET /v1/status", () => {
 
 test("GET /health answers without touching the database", async () => {
   let pings = 0;
-  const server = await createTestApi({
+  const server = createTestApi({
     ping: async () => {
       pings++;
       return false;

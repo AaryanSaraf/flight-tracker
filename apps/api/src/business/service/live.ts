@@ -1,35 +1,48 @@
-import type { Live } from "@flight-tracker/contracts";
-import type { Airspace, SharedFile } from "../modules/airspace/index.ts";
+import type { Live, Spare } from "@flight-tracker/contracts";
+import type { Newest, SavedVersion } from "../../data/feed-store.ts";
+import type { SpareStore } from "../../data/spare-store.ts";
+import type { Airspace } from "../modules/airspace/index.ts";
 import type { Feed } from "../modules/feed/index.ts";
 
 /** How long a poll takes to become a version. OpenSky's answer alone takes about a second. */
 const POLL_SECONDS = 2;
 
 export type LiveService = {
-  /** Tells the feed that someone is watching. Null until the first picture arrives. */
-  current(): Live | null;
-  world(version: number): SharedFile | null;
-  callsigns(version: number): SharedFile | null;
+  /** Also tells `watched` what was seen. Null until the first picture arrives. */
+  current(): Promise<Live | null>;
+  /** The files of one picture. Null if there is no such version. */
+  version(version: number): Promise<SavedVersion | null>;
+  /** An older picture, for when the database can't be reached. */
+  spare(): Promise<Spare | null>;
 };
 
-export function createLiveService(deps: { feed: Feed; airspace: Airspace }): LiveService {
-  const { feed, airspace } = deps;
+export function createLiveService(deps: {
+  feed: Feed;
+  airspace: Airspace;
+  spares: Pick<SpareStore, "read">;
+  /** Somebody is watching, which is the only reason to poll. */
+  watched: (seen: Newest) => void;
+}): LiveService {
+  const { feed, airspace, spares, watched } = deps;
   return {
-    current() {
-      feed.wake();
-      const version = airspace.current();
-      if (!version) return null;
+    async current() {
+      const seen = await airspace.newest();
+      watched(seen);
+      if (!seen.version) return null;
       const now = Date.now();
-      // A poll that is already under way was planned in the past.
-      const nextPollAt = Math.max(now, feed.nextPollAt() ?? now);
+      const nextPollAt = feed.nextPollAt(seen.poll) ?? now;
+      const { observedAt } = seen.version;
+      // Nobody polls until somebody asks, so if it is time for one, this question has just started it.
+      const nextUpdateAt = nextPollAt > now ? nextPollAt : now + POLL_SECONDS * 1_000;
       return {
-        version: version.version,
-        observedAt: version.observedAt,
-        nextUpdateAt: Math.ceil(nextPollAt / 1_000) + POLL_SECONDS,
+        version: observedAt,
+        observedAt,
+        answeredAt: now / 1_000,
+        nextUpdateAt: Math.ceil(nextUpdateAt / 1_000),
         source: feed.source,
       };
     },
-    world: (version) => airspace.find(version)?.worldFile ?? null,
-    callsigns: (version) => airspace.find(version)?.callsignFile ?? null,
+    version: airspace.version,
+    spare: () => spares.read(feed.source),
   };
 }

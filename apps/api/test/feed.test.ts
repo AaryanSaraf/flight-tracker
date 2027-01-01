@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createPoller, type PollMemory, type PollResult } from "../src/business/modules/feed/poller.ts";
+import { createFeed, type PollResult } from "../src/business/modules/feed/index.ts";
+import type { PollState } from "../src/data/feed-store.ts";
 import { type PositionProvider, type Positions, RateLimitedError } from "../src/data/position-provider.ts";
+import { createMemoryFeedStore } from "./support/memory-stores.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -29,29 +31,42 @@ function fakeOpenSky(options: { spent?: number; reportsCredits?: boolean; refill
   return { provider, state };
 }
 
-function start(openSky: ReturnType<typeof fakeOpenSky>, known?: Partial<PollMemory>) {
+function start(openSky: ReturnType<typeof fakeOpenSky>, known?: Partial<PollState>) {
   const results: PollResult[] = [];
-  const memory = known && {
-    lastPollAt: Date.now(),
-    creditsLeft: 4_000,
-    refillAt: null,
-    refusedUntil: null,
-    ...known,
+  const store = createMemoryFeedStore(
+    known && {
+      revision: 1,
+      lastPollAt: Date.now(),
+      creditsLeft: 4_000,
+      refillAt: (Math.floor((known.lastPollAt ?? Date.now()) / (24 * HOUR)) + 1) * 24 * HOUR,
+      failures: 0,
+      retryAt: null,
+      refusedUntil: null,
+      busyUntil: null,
+      spareSavedAt: null,
+      ...known,
+    },
+  );
+  const feed = createFeed({ provider: openSky.provider, store, random: () => 1 });
+  const state = async () => (await store.newest("opensky")).poll;
+  /** Null while a poll is under way. */
+  const nextPollAt = async () => feed.nextPollAt(await state());
+  const visit = async () => {
+    const result = await feed.poll(await state());
+    if (!result) return;
+    results.push(result);
+    await store.change("opensky", result.state);
   };
-  const poller = createPoller({
-    provider: openSky.provider,
-    onPoll: async (result) => void results.push(result),
-    memory,
-    random: () => 1,
-  });
-  /** Lets time pass with this many people watching, each asking once a minute. */
+  /** Lets time pass with this many people watching, each asking when the next picture is due. */
   const watch = async (duration: number, viewers = 1) => {
     for (const end = Date.now() + duration; Date.now() < end; ) {
-      for (let i = 0; i < viewers; i++) poller.wake();
-      await vi.advanceTimersByTimeAsync(Math.min(MINUTE, end - Date.now()));
+      for (let i = 0; i < viewers; i++) void visit();
+      await vi.advanceTimersByTimeAsync(0);
+      const wait = ((await nextPollAt()) ?? 0) - Date.now();
+      await vi.advanceTimersByTimeAsync(Math.min(Math.max(wait, 1_000), end - Date.now()));
     }
   };
-  return { poller, results, watch };
+  return { feed, store, results, state, nextPollAt, visit, watch };
 }
 
 beforeEach(() => void vi.useFakeTimers({ now: MIDNIGHT }));
@@ -104,42 +119,73 @@ test("learns when the credits really come back", async () => {
 test("looks again within the hour when its credits are gone, in case they are back", async () => {
   vi.setSystemTime(MIDNIGHT + HOUR);
   const openSky = fakeOpenSky();
-  const { poller } = start(openSky, { lastPollAt: Date.now(), creditsLeft: 390 });
-  poller.wake();
-  expect(poller.nextPollAt()).toBe(Date.now() + HOUR);
+  const { nextPollAt } = start(openSky, { lastPollAt: Date.now(), creditsLeft: 390 });
+  expect(await nextPollAt()).toBe(Date.now() + HOUR);
 });
 
 describe("when nobody is watching", () => {
-  test("never polls before the first viewer", async () => {
+  test("nothing is spent, and the next viewer starts it again at once", async () => {
     const openSky = fakeOpenSky();
-    const { poller } = start(openSky);
+    const { watch } = start(openSky);
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(openSky.state.polls).toEqual([]);
-    expect(poller.nextPollAt()).toBeNull();
-  });
-
-  test("stops within 5 minutes of the last viewer leaving, and starts again with the next", async () => {
-    const openSky = fakeOpenSky();
-    const { poller, watch } = start(openSky);
     await watch(10 * MINUTE);
-    const leftAt = Date.now();
-    await vi.advanceTimersByTimeAsync(3 * HOUR);
-    expect((openSky.state.polls.at(-1) ?? 0) - leftAt).toBeLessThanOrEqual(5 * MINUTE);
-    expect(poller.nextPollAt()).toBeNull();
-
     const before = openSky.state.polls.length;
+    await vi.advanceTimersByTimeAsync(3 * HOUR);
+    expect(openSky.state.polls.length).toBe(before);
     await watch(1_000);
     expect(openSky.state.polls.length).toBe(before + 1);
   });
 
   test("leaving and coming back over and over can't force extra polls", async () => {
     const openSky = fakeOpenSky();
-    const { poller } = start(openSky);
-    for (let visit = 0; visit < 600; visit++) {
-      poller.wake();
+    const { visit } = start(openSky);
+    for (let second = 0; second < 600; second++) {
+      await visit();
       await vi.advanceTimersByTimeAsync(1_000);
     }
     expect(openSky.state.polls.length).toBeLessThanOrEqual(7); // 600 s at one poll per 96 s
+  });
+});
+
+describe("with many copies of the API", () => {
+  test("50 that look at the same moment poll once, and pay once", async () => {
+    const openSky = fakeOpenSky();
+    const { store, state } = start(openSky);
+    const seen = await state();
+    const copies = Array.from({ length: 50 }, () => createFeed({ provider: openSky.provider, store }));
+    const results = await Promise.all(copies.map((copy) => copy.poll(seen)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(openSky.state.polls).toHaveLength(1);
+    expect((await state())?.creditsLeft).toBe(3_996);
+  });
+
+  test("if one vanishes during its poll, the credits stay counted and another takes over", async () => {
+    const openSky = fakeOpenSky();
+    const answer = openSky.provider.fetchPositions;
+    openSky.provider.fetchPositions = () => new Promise(() => {});
+    const { visit, state, nextPollAt } = start(openSky);
+    void visit();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([(await state())?.creditsLeft, await nextPollAt()]).toEqual([3_996, null]);
+
+    openSky.provider.fetchPositions = answer;
+    // What a copy that has vanished leaves behind: nobody ends its poll.
+    const other = start(openSky, { ...(await state()) });
+    await other.visit();
+    expect(openSky.state.polls, "not yet").toHaveLength(0);
+    await other.watch(2 * MINUTE);
+    expect(openSky.state.polls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("one that took too long can't undo what happened since", async () => {
+    const openSky = fakeOpenSky();
+    const { feed, store, state } = start(openSky);
+    const late = await feed.poll(await state());
+    const newer = await store.change("opensky", { ...((await state()) as PollState), creditsLeft: 123 });
+    expect(newer?.creditsLeft).toBe(123);
+    expect(late && (await store.change("opensky", late.state))).toBeNull();
+    expect((await state())?.creditsLeft).toBe(123);
   });
 });
 
@@ -165,10 +211,10 @@ describe("when the provider fails", () => {
 
   test("waits exactly as long as the provider says when refused", async () => {
     const openSky = fakeOpenSky({ spent: 3_998 });
-    const { poller, watch } = start(openSky);
+    const { nextPollAt, watch } = start(openSky);
     await watch(20 * HOUR);
     expect(openSky.state.polls).toHaveLength(1);
-    expect(poller.nextPollAt()).toBe(MIDNIGHT + 24 * HOUR);
+    expect(await nextPollAt()).toBe(MIDNIGHT + 24 * HOUR);
     await watch(4 * HOUR + MINUTE);
     expect(openSky.state.polls[1]).toBe(MIDNIGHT + 24 * HOUR);
   });
@@ -192,10 +238,10 @@ describe("when the provider fails", () => {
       openSky.provider.fetchPositions = answer;
       return Promise.reject(new RateLimitedError(60));
     };
-    const { poller, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
+    const { nextPollAt, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
     await watch(2 * MINUTE);
     // 1,600 credits over 2 hours is one poll every 18 s.
-    expect((poller.nextPollAt() ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(20_000);
+    expect(((await nextPollAt()) ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(20_000);
   });
 
   test("a failed poll that wasn't charged doesn't look like a refill", async () => {
@@ -203,12 +249,12 @@ describe("when the provider fails", () => {
     const openSky = fakeOpenSky({ spent: 2_000 });
     const answer = openSky.provider.fetchPositions;
     openSky.provider.fetchPositions = () => Promise.reject(new Error("never reached OpenSky"));
-    const { poller, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
+    const { nextPollAt, watch } = start(openSky, { lastPollAt: Date.now() - HOUR, creditsLeft: 2_000 });
     await watch(MINUTE);
     openSky.provider.fetchPositions = answer;
     await watch(5 * MINUTE);
     // 1,600 credits over 12 hours is one poll every 108 s. Spread over a whole day it would be 216 s.
-    expect((poller.nextPollAt() ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(115_000);
+    expect(((await nextPollAt()) ?? 0) - (openSky.state.polls.at(-1) ?? 0)).toBeLessThan(115_000);
   });
 
   test("gives up on a provider that never answers", async () => {
@@ -222,54 +268,28 @@ describe("when the provider fails", () => {
   });
 });
 
-describe("after a restart", () => {
-  test("remembers the last poll and the credits", async () => {
+describe("what was learned earlier, perhaps by another copy", () => {
+  test("the last poll and the credits", async () => {
     vi.setSystemTime(MIDNIGHT + 12 * HOUR);
-    const openSky = fakeOpenSky();
-    const { poller } = start(openSky, { lastPollAt: Date.now() - 10_000, creditsLeft: 2_200 });
-    poller.wake();
+    const { nextPollAt } = start(fakeOpenSky(), { lastPollAt: Date.now() - 10_000, creditsLeft: 2_200 });
     // 1,800 credits over 12 hours is one poll every 96 s, and 10 of those have passed.
-    expect(poller.nextPollAt()).toBe(Date.now() + 86_000);
+    expect(await nextPollAt()).toBe(Date.now() + 86_000);
   });
 
-  test("remembers when the credits really come back, and how long it was told to wait", async () => {
+  test("when the credits really come back, and how long it was told to wait", async () => {
     vi.setSystemTime(MIDNIGHT + 7 * HOUR);
     const learned = { lastPollAt: Date.now(), creditsLeft: 4_000, refillAt: MIDNIGHT + 30 * HOUR };
-    const paced = start(fakeOpenSky(), learned).poller;
-    paced.wake();
+    const paced = await start(fakeOpenSky(), learned).nextPollAt();
     // 3,600 credits over the 23 hours until the real refill, not the 17 until midnight.
-    expect(((paced.nextPollAt() ?? 0) - Date.now()) / 1_000).toBeCloseTo(92, 0);
+    expect(((paced ?? 0) - Date.now()) / 1_000).toBeCloseTo(92, 0);
 
-    const refused = start(fakeOpenSky(), { ...learned, refusedUntil: Date.now() + 30_000 }).poller;
-    refused.wake();
-    expect(refused.nextPollAt()).toBe(Date.now() + 30_000);
+    const refused = start(fakeOpenSky(), { ...learned, refusedUntil: Date.now() + 30_000 });
+    expect(await refused.nextPollAt()).toBe(Date.now() + 30_000);
   });
 
-  test("knows that yesterday's credits came back", async () => {
+  test("yesterday's credits came back", async () => {
     vi.setSystemTime(MIDNIGHT + 12 * HOUR);
-    const openSky = fakeOpenSky();
-    const { poller } = start(openSky, { lastPollAt: MIDNIGHT - HOUR, creditsLeft: 0 });
-    poller.wake();
-    expect(poller.nextPollAt()).toBe(Date.now());
+    const { nextPollAt } = start(fakeOpenSky(), { lastPollAt: MIDNIGHT - HOUR, creditsLeft: 0 });
+    expect(await nextPollAt()).toBe(Date.now());
   });
-});
-
-test("nothing happens after it is stopped", async () => {
-  const openSky = fakeOpenSky();
-  const { poller, watch } = start(openSky);
-  await watch(MINUTE);
-  await poller.stop();
-  await watch(HOUR);
-  expect(openSky.state.polls).toHaveLength(1);
-  expect(poller.nextPollAt()).toBeNull();
-});
-
-test("stopping during a poll still reports it, because it may have been charged", async () => {
-  const openSky = fakeOpenSky();
-  openSky.provider.fetchPositions = () => new Promise(() => {}); // ignores the signal, too
-  const { poller, results } = start(openSky);
-  poller.wake();
-  await vi.advanceTimersByTimeAsync(500);
-  await poller.stop();
-  expect(results).toMatchObject([{ startedAt: MIDNIGHT, creditsLeft: 3_996 }]);
 });

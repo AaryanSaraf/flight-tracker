@@ -1,4 +1,4 @@
-import { encodeSnapshot } from "@flight-tracker/contracts";
+import { encodeSnapshot, type Spare } from "@flight-tracker/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createLiveFeed } from "../lib/live-feed.ts";
 import { AIRLINER } from "./aircraft.ts";
@@ -23,20 +23,31 @@ const visiblePage = () =>
 /** An API with a new version every 96 seconds, and a tab that can be hidden. */
 function setup({ skew = 0 } = {}) {
   const asked: string[] = [];
-  const api: { down: boolean; lastVersion?: number | undefined } = { down: false };
+  const api: { down: boolean; lastVersion?: number | undefined; age: number; spare?: Spare } = {
+    down: false,
+    age: 0,
+  };
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input).replace("/api/v1/", "");
     asked.push(
       `${Math.round(seconds())} ${path.replace(/\d{10}/, (version) => `${Number(version) - START}`)}`,
     );
+    if (path === "spare" && api.spare) return Response.json(api.spare);
     if (api.down) return new Response("", { status: 503 });
     const now = Math.floor(Date.now() / 1_000) + skew;
     const version = api.lastVersion ?? now - ((now - START) % 96);
     if (path === "live") {
       return Response.json(
         // With an old picture, the API fetches a new one at once.
-        { version, observedAt: version, nextUpdateAt: Math.max(now + 2, version + 96), source: "simulated" },
-        { headers: { date: new Date(now * 1_000).toUTCString() } },
+        {
+          version,
+          observedAt: version,
+          nextUpdateAt: Math.max(now + 2, version + 96),
+          answeredAt: Date.now() / 1_000 + skew - api.age,
+          source: "simulated",
+        },
+        // Like Vercel's own pages: the current time, however old the answer is.
+        { headers: { date: new Date(now * 1_000).toUTCString(), age: String(api.age) } },
       );
     }
     return new Response(encodeSnapshot(Number(path.split("/")[1]), [AIRLINER]));
@@ -168,8 +179,53 @@ test("an API that has just started is not called a failure, and is asked again s
   expect(asked).toEqual(["0 live", "2 live", "2 snapshots/0/world"]);
 });
 
-test.each([30, -30, 0])("a clock %i seconds off is corrected to the server's", async (skew) => {
-  const { feed } = setup({ skew });
+test("asks less and less often while an update is due and doesn't come", async () => {
+  const { feed, asked, api } = setup();
+  api.lastVersion = START;
+  feed.start();
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(asked.slice(2).map((one) => Number.parseInt(one, 10))).toEqual([
+    96, 98, 102, 110, 126, 158, 218, 278,
+  ]);
+  api.lastVersion = undefined;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(feed.state().latest?.live.version, "and comes back to its pace").toBe(START + 288);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(feed.state().latest?.live.version).toBe(START + 384);
+});
+
+test("with nothing else to show it takes the spare copy, until there is something newer", async () => {
+  const { feed, asked, api } = setup();
+  const old = START - 1_200;
+  const live = {
+    version: old,
+    observedAt: old,
+    nextUpdateAt: old,
+    answeredAt: old,
+    source: "simulated",
+  } as const;
+  api.spare = { live, world: Buffer.from(encodeSnapshot(old, [AIRLINER, AIRLINER])).toString("base64") };
+  api.down = true;
+  feed.start();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(asked).toEqual(["0 live", "2 live", "2 spare"]);
+  expect(feed.state()).toMatchObject({ failing: true, latest: { snapshot: { observedAt: old, count: 2 } } });
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(asked.at(-1), "once is enough").toBe("6 live");
+
+  api.down = false;
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(feed.state()).toMatchObject({ failing: false, latest: { live: { version: START } } });
+});
+
+test.each([
+  [30, 0],
+  [-30, 0],
+  [0, 0],
+  [30, 90],
+])("a clock %i seconds off is corrected, also by an answer %i seconds old", async (skew, age) => {
+  const { feed, api } = setup({ skew });
+  api.age = age;
   feed.start();
   await vi.advanceTimersByTimeAsync(0);
   expect(Math.abs(feed.now() - (START + skew))).toBeLessThanOrEqual(0.5);

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { createDatabase } from "../src/data/database.ts";
+import { createDatabase, prepared } from "../src/data/database.ts";
 import { createDirectoryStore, type TableName } from "../src/data/directory-store.ts";
 import { createStandingData } from "../src/data/providers/standing-data.ts";
 import { fakeFetch, recorded } from "./support/fake-fetch.ts";
@@ -11,7 +11,7 @@ const url = new URL(loadConfig(process.env).DATABASE_URL);
 const admin = createDatabase(url.href);
 url.searchParams.set("options", `-c search_path=${schema}`);
 const database = createDatabase(url.href);
-const store = createDirectoryStore(database);
+const store = createDirectoryStore(prepared(database));
 const signal = AbortSignal.timeout(30_000);
 
 beforeAll(async () => void (await admin.query(`create schema ${schema}`)));

@@ -34,7 +34,13 @@ function setup() {
     { fetch: fetch as typeof globalThis.fetch },
   );
   const publish = async (version: number) => {
-    const live = { version, observedAt: version, nextUpdateAt: version + 96, source: "simulated" } as const;
+    const live = {
+      version,
+      observedAt: version,
+      nextUpdateAt: version + 96,
+      answeredAt: version,
+      source: "simulated",
+    } as const;
     state = { latest: { live, snapshot: snapshotOf(version, {}) }, failing: false };
     for (const listener of listeners) listener();
     await vi.advanceTimersByTimeAsync(0);

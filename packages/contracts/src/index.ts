@@ -45,8 +45,19 @@ export const liveSchema = z.object({
   observedAt: z.number().int().positive(),
   /** Unix seconds. Asking again before this finds nothing new. */
   nextUpdateAt: z.number().int().positive(),
+  /** When the API gave this answer, in Unix seconds with fractions. A cache may have held it since. */
+  answeredAt: z.number().positive(),
   /** Shown to visitors: simulated flights must never pass for real ones, and real data needs attribution. */
   source: z.enum(["simulated", "opensky", "adsblol"]),
 });
 
 export type Live = z.infer<typeof liveSchema>;
+
+/** An older picture that is kept outside the database, for when nothing else can be had. */
+export const spareSchema = z.object({
+  live: liveSchema,
+  /** The snapshot, in base64. */
+  world: z.base64(),
+});
+
+export type Spare = z.infer<typeof spareSchema>;
