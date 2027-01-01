@@ -1,6 +1,5 @@
 import { accessSync } from "node:fs";
 import { join, resolve } from "node:path";
-import files from "@fastify/static";
 import type { FastifyInstance } from "fastify";
 
 /** Their names change with their content. */
@@ -12,7 +11,8 @@ export function servePage(server: FastifyInstance, folder: string) {
   // Better not to start than to run without a page. The host then keeps the version before this one.
   accessSync(join(root, "index.html"));
 
-  server.register(files, {
+  // Loaded only here. Online the page comes from a CDN, and Vercel's own module loader can't load this library.
+  server.register(import("@fastify/static"), {
     root,
     // `pnpm build` leaves a smaller copy beside each file.
     preCompressed: true,

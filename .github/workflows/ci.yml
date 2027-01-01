@@ -61,6 +61,7 @@ jobs:
       - run: node scripts/unpack-vercel.mjs
       - run: pnpm db:up
       - run: |
-          PORT=8080 VERCEL=1 node .vercel/output/services/api/functions/index.func/apps/api/src/main.mjs &
+          # Vercel's own module loader can't do this either.
+          PORT=8080 VERCEL=1 node --no-experimental-require-module .vercel/output/services/api/functions/index.func/apps/api/src/main.mjs &
           curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/v1/live
           grep "Flight tracker" .vercel/output/services/web/static/index.html
