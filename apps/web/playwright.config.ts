@@ -8,7 +8,12 @@ const WEB = "http://127.0.0.1:3100";
 // Uses the installed Chrome, so there is no browser to download. Needs `pnpm db:up`.
 export default defineConfig({
   testDir: "e2e",
-  use: { baseURL: WEB, channel: "chrome", viewport: { width: 1440, height: 900 } },
+  use: {
+    baseURL: WEB,
+    channel: "chrome",
+    viewport: { width: 1440, height: 900 },
+    screenshot: "only-on-failure",
+  },
   webServer: [
     {
       command: "node ../api/src/main.ts",

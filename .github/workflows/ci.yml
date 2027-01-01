@@ -40,3 +40,7 @@ jobs:
       - run: pnpm db:up
       - run: pnpm test:db
       - run: pnpm e2e
+      # What the browser showed. Without it, a failure that only happens here can't be explained.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: browser-test-results, path: apps/web/test-results }
