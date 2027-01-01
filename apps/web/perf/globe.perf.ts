@@ -69,6 +69,7 @@ async function invent(page: Page, updateSeconds: number) {
         version: version(),
         observedAt: version(),
         nextUpdateAt: version() + updateSeconds,
+        answeredAt: Date.now() / 1_000,
         source: "simulated",
       },
     }),

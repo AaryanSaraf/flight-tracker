@@ -9,6 +9,5 @@
     { "source": "/api/(.*)", "destination": { "service": "api" } },
     { "source": "/(.*)", "destination": { "service": "web" } }
   ],
-  "crons": [{ "path": "/api/v1/refresh", "schedule": "0 3 * * *" }],
-  "git": { "deploymentEnabled": { "railway": false } }
+  "crons": [{ "path": "/api/v1/refresh", "schedule": "0 3 * * *" }]
 }

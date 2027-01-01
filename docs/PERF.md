@@ -144,9 +144,41 @@ The 333 routes we don't show can't be right: the way over the aircraft's positio
 | Routes | 633,186 | 8.2 s |
 | Aircraft | 601,816 | 7.6 s |
 
-Meanwhile the API was never busy for more than 49 ms at a time and used at most 150 MB of memory. The tables take 122 MB on disk. After that, one version's file takes [about 43 ms](#under-load) to make, once for everybody, and looking up one aircraft 0.4 ms.
+Meanwhile the API was never busy for more than 49 ms at a time and used at most 150 MB of memory. The tables take 122 MB on disk. After that, one version's file takes [about 43 ms](#under-load-as-one-process) to make, once for everybody, and looking up one aircraft 0.4 ms.
 
-## Under load
+## One copy of the API on `main`, under load
+
+`pnpm load` on 2027-01-02, with Postgres on the same Mac and no CDN in front. Online, a CDN answers nearly all of this.
+
+| | Requests a second | Middle | 95% | 99% | Slowest | Processor | Failed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Visitors** | 974 | 1.5 ms | **4.4 ms** | 73.9 ms | 136 ms | 29% | 0 |
+| 4 times as many | 3,999 | 1.2 ms | 2.8 ms | 56.7 ms | 106 ms | 32% | 0 |
+| 8 times | 7,965 | 1.5 ms | 6.9 ms | 186.5 ms | 369 ms | 48% | 0 |
+| Only single aircraft | 1,018 | 2.5 ms | 12.9 ms | 107.4 ms | 161 ms | 34% | 0 |
+
+It is a little slower than the single process below, which has everything in memory.
+
+| Change | Before | After | |
+| --- | --- | --- | --- |
+| Keeping the newest picture unpacked, for 1,000 clicks a second on aircraft | 95% in 2,667 ms, 1,551 failed, 132% of the processor | 95% in 12.9 ms, none failed, 34% | Kept |
+| 5 or 10 connections to the database instead of 2, for the same clicks | 95% in 12.9 ms | 15.8 ms with 5, 5.7 ms with 10 | 2. Many copies share one database |
+| Paths as one row for each of 10,000 aircraft, or packed in 256 groups | 63 ms and 1.0 MB of log per update | 135 ms and 1.8 MB in groups | One row each |
+| 50 copies that find a poll due at the same moment | 50 polls, 200 credits | 1 poll, 4 credits | Kept |
+
+**Requests in one visit**, counted in a browser. They decide how long Vercel's free plan lasts.
+
+| | Requests | Data |
+| --- | --- | --- |
+| Opening the page and looking for 12 seconds | 19 | 0.5 MB |
+| Then 6 drags, 24 steps of zooming and 18 clicks | 130 | 0.9 MB |
+
+Not measured: Vercel itself.
+
+## Under load, as one process
+
+This and the next part are about the version on the `railway` branch.
+
 
 `pnpm load` asks one API process for 6 seconds in each row, with 10,000 aircraft. A new version comes every 5 seconds, not every 96, so its cost is counted many times over. "Visitors" is a mix: 45% ask whether there is something new, 45% for the world, and the rest for callsigns, flights and single aircraft.
 
@@ -194,7 +226,7 @@ Until phase 6 a Next.js server sent the page and passed requests on to the API. 
 
 The container is 391 MB. It holds no build tools and no secrets.
 
-The load test was repeated to see whether this slowed the API down. That evening the computer was too busy to tell: phase 5's own code failed 42,617 requests in one run and none in the next. So [the numbers above](#under-load) are still those of phase 5.
+The load test was repeated to see whether this slowed the API down. That evening the computer was too busy to tell: phase 5's own code failed 42,617 requests in one run and none in the next. So [the numbers above](#under-load-as-one-process) are still those of phase 5.
 
 ## Size of one world update
 
