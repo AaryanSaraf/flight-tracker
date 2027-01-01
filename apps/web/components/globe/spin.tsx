@@ -14,19 +14,20 @@ export type LastInput = RefObject<number>;
  * Turns the globe while nobody touches it, by moving the camera, so the aircraft need no extra work. The
  * controls' own `autoRotate` turns a fixed amount per frame, which is twice as fast on a 120 Hz screen.
  */
-export function Spin({ speed, lastInput }: { speed: SpinSpeed; lastInput: LastInput }) {
+export function Spin({ speed, busy, lastInput }: { speed: SpinSpeed; busy: boolean; lastInput: LastInput }) {
   const invalidate = useThree((three) => three.invalidate);
   const openingDistance = useRef(0);
   const rate = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new speed has to be drawn
-  useEffect(() => invalidate(), [speed, invalidate]);
+  useEffect(() => invalidate(), [speed, busy, invalidate]);
 
   useFrame(({ camera }, sinceLastFrame) => {
     const distance = camera.position.length();
     openingDistance.current ||= distance;
     const target = spinRate({
       speed,
+      busy,
       idleSeconds: (performance.now() - lastInput.current) / 1_000,
       distance,
       openingDistance: openingDistance.current,

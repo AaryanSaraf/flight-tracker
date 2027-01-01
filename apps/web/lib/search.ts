@@ -1,5 +1,18 @@
-import { type Airline, type Airport, withoutLeadingZeros } from "@flight-tracker/contracts";
-import { callsignAt, type Flight, type FlightBook, flightAt, flightNumberOf } from "./flight-book.ts";
+import {
+  type Airline,
+  type Airport,
+  read3,
+  type Snapshot,
+  withoutLeadingZeros,
+} from "@flight-tracker/contracts";
+import {
+  callsignAt,
+  type Flight,
+  type FlightBook,
+  flightAt,
+  flightNumberOf,
+  indexOfAddress,
+} from "./flight-book.ts";
 
 export type Direction = "either" | "from" | "to";
 
@@ -34,11 +47,14 @@ function closeness(typed: string, text: string): number {
     : 0;
 }
 
-/** Codes are typed whole, or from the start. Their letters mean nothing in the middle. */
+/**
+ * Codes are typed whole, or from the start, up to their last letter. Two letters of a four-letter code are
+ * only its country: EK is Emirates, and not every airport in Denmark.
+ */
 function codeCloseness(typed: string, code: string | null): number {
   const inside = code?.toLowerCase();
   if (!inside) return 0;
-  return inside === typed ? 4 : inside.startsWith(typed) ? 1 : 0;
+  return inside === typed ? 4 : typed.length >= inside.length - 1 && inside.startsWith(typed) ? 1 : 0;
 }
 
 /** EK0412 and EK 412 are EK412. Airline codes may contain a digit, such as U2, so only the third place counts. */
@@ -123,4 +139,22 @@ export function passing(book: FlightBook, filter: Filter): number[] {
     if (columns.some((column) => column && column[i] === position)) found.push(i);
   }
   return found;
+}
+
+/** For each aircraft 1 to keep it bright or 0 to fade it, in the order of `snapshot`. */
+export function brightness(
+  snapshot: Snapshot,
+  book: FlightBook | null,
+  filter: Filter | null,
+  selected: number | null,
+): Uint8Array<ArrayBuffer> {
+  const bright = new Uint8Array(snapshot.count);
+  if (!filter || !book) return bright.fill(1);
+  const brighten = (address: number) => {
+    const index = indexOfAddress(snapshot.columns.address, address);
+    if (index >= 0) bright[index] = 1;
+  };
+  for (const index of passing(book, filter)) brighten(read3(book.addresses, index));
+  if (selected !== null) brighten(selected);
+  return bright;
 }

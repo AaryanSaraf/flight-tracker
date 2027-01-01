@@ -45,7 +45,8 @@ const ON_GROUND = 1;
  *
  * Aircraft in the air come before those on the ground, and then the order of their addresses decides, which
  * is the same in every update. Labels first appear at the scale `furthest`. One that would still touch
- * another at the scale `closest` is never shown, so it gets 0 and stands in nobody's way.
+ * another at the scale `closest` is never shown, so it gets 0 and stands in nobody's way. Neither do those
+ * that don't count.
  *
  * It pauses after every few aircraft, because all of them in one go would block the page for 50 ms.
  */
@@ -53,7 +54,11 @@ export function* labelRoom(
   snapshot: Snapshot,
   callsigns: Callsigns,
   now: number,
-  { furthest, closest }: { furthest: number; closest: number },
+  {
+    furthest,
+    closest,
+    counts = () => true,
+  }: { furthest: number; closest: number; counts?: (index: number) => boolean },
 ): Generator<undefined, Float32Array<ArrayBuffer>> {
   const room = new Float32Array(snapshot.count);
   // Cubes as wide as a label at that scale: whoever it can touch is in its own cube or one beside it.
@@ -69,7 +74,7 @@ export function* labelRoom(
     for (let i = 0; i < snapshot.count; i++) {
       if (i % STEP === 0) yield;
       if (((snapshot.columns.flags[i] ?? 0) & ON_GROUND) !== onGround) continue;
-      if (callsigns[i * CALLSIGN_LENGTH] === SPACE) continue;
+      if (callsigns[i * CALLSIGN_LENGTH] === SPACE || !counts(i)) continue;
       const [x, y, z] = predict(snapshot, i, now, pose);
       // North is up on the screen, and east is to the right.
       const level = Math.hypot(x, z) || 1;

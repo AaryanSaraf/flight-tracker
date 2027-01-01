@@ -52,6 +52,14 @@ test("aircraft in the air come first, and those without a name take no room", ()
   expect([...room]).toEqual([0, 0, 1]);
 });
 
+test("those that are faded take no room from the others", () => {
+  const still = { groundSpeedKnots: 0 };
+  const snapshot = snapshotOf(NOW, still, still);
+  const counts = (index: number) => index === 1;
+  const room = finish(labelRoom(snapshot, encodeCallsigns(["FADED", "BRIGHT"]), NOW, { ...SCALES, counts }));
+  expect([...room]).toEqual([0, 1]);
+});
+
 test("where traffic is thick, no two of the labels shown touch", () => {
   const traffic = Array.from({ length: 1_500 }, (_, i) => ({
     latitude: 45 + ((i * 0.618) % 1) * 10,

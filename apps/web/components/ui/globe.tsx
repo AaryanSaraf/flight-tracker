@@ -7,11 +7,13 @@ import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { type ComponentRef, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { type Group, Vector3, WebGLRenderer, type WebGLRendererParameters } from "three";
-import { Aircraft } from "@/components/globe/aircraft";
+import { Aircraft, type Choice } from "@/components/globe/aircraft";
+import { FlyTo, ReportMiddle } from "@/components/globe/camera";
 import { CLOSEST, EARTH_RADIUS, Earth, FURTHEST } from "@/components/globe/earth";
 import { Land } from "@/components/globe/land";
 import { Spin } from "@/components/globe/spin";
 import { SpinControl } from "@/components/globe/spin-control";
+import type { Point } from "@/lib/great-circle";
 import type { LiveFeed } from "@/lib/live-feed";
 import type { SpinSpeed } from "@/lib/spin";
 
@@ -62,7 +64,17 @@ async function createRenderer(options: WebGLRendererParameters) {
   return renderer;
 }
 
-export default function Globe({ feed }: { feed: LiveFeed }) {
+export type GlobeProps = {
+  feed: LiveFeed;
+  choice: Choice;
+  /** The place to turn to. Every new object turns the globe again. */
+  target: { point: Point } | null;
+  /** Keeps the globe from turning by itself. */
+  busy: boolean;
+  onMiddleChange: (middle: Point) => void;
+};
+
+export default function Globe({ feed, choice, target, busy, onMiddleChange }: GlobeProps) {
   // This component only ever runs in a browser, so the visitor's preference is known from the start.
   const [speed, setSpeed] = useState<SpinSpeed>(() =>
     matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "normal",
@@ -94,7 +106,7 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
   }
 
   return (
-    <div className="relative h-full">
+    <div className="relative flex h-full flex-col">
       <Canvas
         frameloop="demand"
         gl={(options) => createRenderer(options as WebGLRendererParameters)}
@@ -102,17 +114,19 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
         dpr={[1, 2]}
         camera={{ fov: 50, near: 1, far: 1000, position: OPENING.toArray() }}
         role="application"
-        aria-label="Globe with live aircraft. Arrow keys turn it, plus and minus zoom."
+        aria-label="Globe with live aircraft. Arrow keys turn it, plus and minus zoom. Use the search or the list to choose an aircraft."
         tabIndex={0}
         onKeyDown={onKeyDown}
-        className="outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <Lights />
         <Earth />
         <Land />
-        <Aircraft feed={feed} />
+        <Aircraft feed={feed} choice={choice} />
         <IdleFrames />
-        <Spin speed={speed} lastInput={lastInput} />
+        <Spin speed={speed} busy={busy} lastInput={lastInput} />
+        <FlyTo target={target} lastInput={lastInput} />
+        <ReportMiddle onChange={onMiddleChange} />
         <OrbitControls
           ref={controls}
           enablePan={false}
@@ -133,7 +147,7 @@ export default function Globe({ feed }: { feed: LiveFeed }) {
           }}
         />
       </Canvas>
-      <div className="absolute right-8 bottom-6">
+      <div className="self-center pb-4 md:absolute md:right-8 md:bottom-6 md:pb-0">
         <SpinControl
           speed={speed}
           onChange={(chosen) => {

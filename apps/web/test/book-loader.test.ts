@@ -63,6 +63,18 @@ test("comes after the first aircraft, and then only for those who use it", async
   stop();
 });
 
+test("a page that stays open learns about new flights every ten minutes", async () => {
+  const { loader, asked, publish } = setup();
+  const stop = loader.start();
+  for (const version of [100, 196, 699]) await publish(version);
+  expect(asked).toEqual(["100/callsigns", "100/flights"]);
+  await publish(700);
+  expect(loader.state().book?.version).toBe(700);
+  await publish(796);
+  expect(asked).toHaveLength(4);
+  stop();
+});
+
 test("tries again when the API can't answer yet, and says so in the meantime", async () => {
   const { loader, api, publish } = setup();
   const stop = loader.start();

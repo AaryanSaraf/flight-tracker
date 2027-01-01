@@ -9,7 +9,7 @@ import {
 /**
  * Where aircraft are between updates: straight on, at their last known speed and heading.
  *
- * The GPU does this for every aircraft in every frame, in components/globe/aircraft-material.ts. This copy
+ * The GPU does this for every aircraft in every frame, in components/globe/aircraft-pose.ts. This copy
  * runs once per update, to work out how far each prediction was off. Change both together.
  *
  * Positions are points on a sphere of radius 1: y through the north pole, z through 0° north 0° east.
@@ -67,7 +67,7 @@ export type Corrections = Float32Array<ArrayBuffer>;
 export type Shown = { snapshot: Snapshot; corrections: Corrections; glide: number };
 
 /** Moves `pose` to where it is drawn while a correction is still being worked off. */
-function correct(pose: Pose, corrections: Corrections, index: number, glide: number) {
+export function correct(pose: Pose, corrections: Corrections, index: number, glide: number) {
   const at = 4 * index;
   const x = pose[0] + (corrections[at] ?? 0) * glide;
   const y = pose[1] + (corrections[at + 1] ?? 0) * glide;

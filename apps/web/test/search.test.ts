@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { callsignAt, flightAt, indexOfAddress, titleOf } from "../lib/flight-book.ts";
-import { type Filter, passing, search } from "../lib/search.ts";
+import { brightness, type Filter, passing, search } from "../lib/search.ts";
+import { snapshotOf } from "./aircraft.ts";
 import { bookOf } from "./book.ts";
 
 const book = bookOf(
@@ -49,6 +50,8 @@ test("an airport, by either code, by city or by name", () => {
   expect(find("new york")).toEqual(["JFK 3"]);
   expect(find("sao"), "without the accent").toEqual(["GRU 1"]);
   expect(find("de gaulle")).toEqual(["CDG 2"]);
+  expect(find("omd")).toEqual(["DXB 2"]);
+  expect(find("om"), "only the country").toEqual([]);
 });
 
 test("nothing typed finds nothing, and neither does nonsense", () => {
@@ -75,6 +78,15 @@ test("filters by airline, or by airport in one direction or both", () => {
 test("a filter from an older version finds nothing once its airline is gone", () => {
   const gone = { icao: "XYZ", iata: null, name: "Gone" };
   expect(passing(book, { by: "airline", airline: gone })).toEqual([]);
+});
+
+test("fades who doesn't match, by address, because a newer snapshot has another order", () => {
+  const addresses = ["000002", "000003", "000006", "00000a"];
+  const snapshot = snapshotOf(1_096, ...addresses.map((icao24) => ({ icao24 })));
+  const filter: Filter = { by: "airline", airline: { icao: "UAE", iata: "EK", name: "Emirates" } };
+  expect([...brightness(snapshot, book, null, null)]).toEqual([1, 1, 1, 1]);
+  expect([...brightness(snapshot, book, filter, null)]).toEqual([1, 0, 0, 0]);
+  expect([...brightness(snapshot, book, filter, 6)], "the chosen one never fades").toEqual([1, 0, 1, 0]);
 });
 
 test("finds an aircraft by its address", () => {

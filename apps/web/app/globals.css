@@ -4,28 +4,43 @@
 :root {
   --background: #f6f4ef;
   --foreground: oklch(0.147 0.004 49.25);
+  --card: #fbfaf7;
+  --card-foreground: oklch(0.147 0.004 49.25);
+  --popover: #fbfaf7;
+  --popover-foreground: oklch(0.147 0.004 49.25);
   --muted: oklch(0.97 0.001 106.424);
   --muted-foreground: oklch(0.444 0.011 73.639);
   --accent: oklch(0.923 0.003 48.717);
   --accent-foreground: oklch(0.216 0.006 56.043);
   --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.923 0.003 48.717);
   --input: oklch(0.869 0.005 56.366);
+  --route: #b4603f;
   --ring: oklch(0.709 0.01 56.259);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-border: var(--border);
   --color-input: var(--input);
+  --color-route: var(--route);
   --color-ring: var(--ring);
 }
 
 @layer base {
+  * {
+    @apply border-border;
+  }
   body {
     @apply bg-background text-foreground;
   }

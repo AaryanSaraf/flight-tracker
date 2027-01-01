@@ -4,6 +4,8 @@ import type { LiveFeed } from "./live-feed.ts";
 
 const RETRY_MS = 5_000;
 const GIVE_UP_MS = 30_000;
+/** By then, some of its flights have landed, and others have taken off that it doesn't know. */
+const OLD_SECONDS = 600;
 
 export type BookState = {
   book: FlightBook | null;
@@ -16,13 +18,13 @@ export type BookLoader = {
   start(): () => void;
   state(): BookState;
   subscribe(listener: () => void): () => void;
-  /** While someone is searching or filtering, they also want to find those who have only just taken off. */
+  /** While someone is searching, they also want to find those who have only just taken off. */
   keepFresh(wanted: boolean): void;
 };
 
 /**
- * Keeps the flight book. It is downloaded once the first aircraft are there, so it never delays them, and
- * after that only for those who use it: it stays useful for the versions after it.
+ * Keeps the flight book. It is downloaded once the first aircraft are there, so it never delays them. It stays
+ * useful for the versions after it, so after that it comes with every version only for those who are searching.
  */
 export function createBookLoader(
   feed: Pick<LiveFeed, "state" | "subscribe">,
@@ -31,6 +33,7 @@ export function createBookLoader(
   const request: typeof fetch = options.fetch ?? ((...args) => fetch(...args));
   let state: BookState = { book: null, failing: false };
   let fresh = false;
+  let observedAt = 0;
   let update = () => {};
   const listeners = new Set<() => void>();
 
@@ -55,6 +58,7 @@ export function createBookLoader(
       get("flights").then(async (response) => flightTableSchema.parse(await response.json())),
     ]);
     signal.throwIfAborted();
+    observedAt = latest.live.observedAt;
     set({ book: createFlightBook(version, latest.snapshot, callsigns, table), failing: false });
   }
 
@@ -74,8 +78,9 @@ export function createBookLoader(
       let busy = false;
 
       update = async () => {
-        const newest = feed.state().latest?.live.version;
-        const wanted = state.book ? fresh && newest !== state.book.version : newest !== undefined;
+        const newest = feed.state().latest?.live;
+        const useful = state.book && !fresh && newest && newest.observedAt - observedAt < OLD_SECONDS;
+        const wanted = newest && newest.version !== state.book?.version && !useful;
         if (busy || !wanted || stopped.signal.aborted) return;
         busy = true;
         clearTimeout(timer);

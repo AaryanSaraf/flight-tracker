@@ -91,7 +91,7 @@ const vertexShader = /* glsl */ `
     findAircraft(place, ahead);
     int i = int(letterIndex);
     float code = i < 4 ? firstLetters[i] : lastLetters[i - 4];
-    opacity = opacityAt(place) * shown * smoothstep(1.0, 1.04, room / scale);
+    opacity = opacityAt(place) * shown * bright * smoothstep(1.0, 1.04, room / scale);
     if (opacity == 0.0 || code < ${float(FIRST_LETTER)}) {
       // Nothing to draw. Outside the view, the GPU drops it here.
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -172,7 +172,12 @@ export function createLabels(pose: ReturnType<typeof createPoseUniforms>) {
 
   let drawnFor = 0;
   let current:
-    | { snapshot: Snapshot; letters: InstancedInterleavedBuffer; room: InstancedBufferAttribute }
+    | {
+        snapshot: Snapshot;
+        geometry: BufferGeometry;
+        letters: InstancedInterleavedBuffer;
+        room: InstancedBufferAttribute;
+      }
     | undefined;
   /** Working out which labels fit: still to start, or under way. Until it is done, the last answer counts. */
   let work: "due" | ReturnType<typeof labelRoom> | undefined;
@@ -180,9 +185,12 @@ export function createLabels(pose: ReturnType<typeof createPoseUniforms>) {
   function fitLabels(now: number) {
     if (!current || !work) return;
     if (work === "due") {
-      work = labelRoom(current.snapshot, current.letters.array as Callsigns, now, {
+      const { snapshot, letters, geometry } = current;
+      const bright = geometry.getAttribute("bright").array;
+      work = labelRoom(snapshot, letters.array as Callsigns, now, {
         furthest: SCALES.furthest / EARTH_KM,
         closest: SCALES.closest / EARTH_KM,
+        counts: (i) => bright[i] === 1,
       });
     }
     const until = performance.now() + WORK_MS;
@@ -223,7 +231,7 @@ export function createLabels(pose: ReturnType<typeof createPoseUniforms>) {
       geometry.setAttribute("room", room);
       mesh.geometry.dispose();
       mesh.geometry = geometry;
-      current = { snapshot, letters, room };
+      current = { snapshot, geometry, letters, room };
       work = "due";
     },
 
@@ -232,6 +240,11 @@ export function createLabels(pose: ReturnType<typeof createPoseUniforms>) {
       if (!current) return;
       current.letters.set(callsigns, 0);
       current.letters.needsUpdate = true;
+      work = "due";
+    },
+
+    /** After a change in which aircraft are bright. Faded ones get no label, so there is room for others. */
+    refit() {
       work = "due";
     },
 
