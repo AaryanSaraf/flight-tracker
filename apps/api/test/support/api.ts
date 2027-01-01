@@ -26,6 +26,7 @@ export async function createTestApi(
     store?: FeedStore;
     directory?: Directory;
     ping?: () => Promise<boolean>;
+    page?: string;
     warn?: (problem: unknown, message: string) => void;
   } = {},
 ) {
@@ -47,11 +48,14 @@ export async function createTestApi(
     onPoll: history.record,
     memory: await history.restore(),
   });
-  const server = createServer({
-    status: createStatusService({ feed, database: { ping } }),
-    live: createLiveService({ feed, airspace }),
-    flights: createFlightService({ airspace, flights: createFlights({ directory }) }),
-  });
+  const server = createServer(
+    {
+      status: createStatusService({ feed, database: { ping } }),
+      live: createLiveService({ feed, airspace }),
+      flights: createFlightService({ airspace, flights: createFlights({ directory }) }),
+    },
+    { page: options.page ?? "" },
+  );
   server.addHook("onClose", () => feed.stop());
   return server;
 }

@@ -1,7 +1,6 @@
 node_modules/
 .next/
-.next-e2e/
-.next-perf/
+out/
 next-env.d.ts
 *.tsbuildinfo
 coverage/

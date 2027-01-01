@@ -59,7 +59,7 @@ const server = createServer(
     live: createLiveService({ feed, airspace }),
     flights: createFlightService({ airspace, flights }),
   },
-  { logger: true },
+  { logger: true, page: config.WEB_ROOT },
 );
 
 server.addHook("onClose", async () => {

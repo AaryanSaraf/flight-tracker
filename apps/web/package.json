@@ -4,8 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
-    "start": "next start --port 3000",
+    "build": "next build && node scripts/compress.ts",
     "typecheck": "next typegen && tsc",
     "e2e": "playwright test",
     "land": "node scripts/prepare-land.ts",

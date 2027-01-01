@@ -7,14 +7,22 @@ import Fastify, {
 import type { FlightService } from "../business/service/flights.ts";
 import type { LiveService } from "../business/service/live.ts";
 import type { StatusService } from "../business/service/status.ts";
+import { servePage } from "./page.ts";
 
 export type Services = { status: StatusService; live: LiveService; flights: FlightService };
 
 type Shared = NonNullable<ReturnType<LiveService["world"]>>;
 
-export function createServer(services: Services, options: { logger?: boolean } = {}): FastifyInstance {
+export function createServer(
+  services: Services,
+  options: { logger?: boolean; page?: string } = {},
+): FastifyInstance {
   // Only what goes wrong. Two lines for each request would be 36 GB a day at 1,000 requests a second.
-  const server = Fastify({ logger: options.logger ? { level: "warn" } : false });
+  const server = Fastify({
+    logger: options.logger ? { level: "warn" } : false,
+    // The page asks under /api, because it has the same address.
+    rewriteUrl: ({ url = "/" }) => url.replace(/^\/api(?=\/)/, ""),
+  });
 
   // What went wrong is for the log. Visitors can't use it, and it can name our machines.
   server.setErrorHandler<FastifyError>((error, request, reply) => {
@@ -25,6 +33,8 @@ export function createServer(services: Services, options: { logger?: boolean } =
       message: status < 500 ? error.message : "Something went wrong. Try again in a moment",
     });
   });
+
+  if (options.page) servePage(server, options.page);
 
   // "Is the process alive?" Touches nothing else, so a database outage can't get us restarted.
   server.get("/health", async () => ({ ok: true }));

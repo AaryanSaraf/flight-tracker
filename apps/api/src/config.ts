@@ -4,6 +4,8 @@ const schema = z
   .object({
     HOST: z.string().default("127.0.0.1"),
     PORT: z.coerce.number().int().min(0).max(65535).default(4000),
+    // The folder of the built page, apps/web/out. Without it the API serves only data, as in development.
+    WEB_ROOT: z.string().default(""),
     DATABASE_URL: z.url().default("postgres://flight:flight@127.0.0.1:5439/flight_tracker"),
     // Simulated unless asked otherwise, so a test or a forgotten terminal can't spend real credits.
     POSITION_PROVIDER: z.enum(["simulated", "opensky", "adsblol"]).default("simulated"),

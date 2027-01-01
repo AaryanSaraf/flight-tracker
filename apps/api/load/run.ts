@@ -17,8 +17,6 @@ const DATABASE_URL = process.env.DATABASE_URL ?? "postgres://flight:flight@127.0
 /** Its own tables, so it can't touch what the development copy has learned about its credits. */
 const SCHEMA = "load_test";
 const API = "http://127.0.0.1:4300";
-/** What visitors ask: the API itself, or for example a web server in front of it. */
-const ASKED = process.env.LOAD_THROUGH ?? API;
 /** `pnpm load visitors` measures only what has that in its name. */
 const ONLY = process.argv[2] ?? "";
 
@@ -61,7 +59,7 @@ const VISITORS = { live: 45, world: 45, callsigns: 3, flights: 3, aircraft: 4 };
 
 async function measure(shares: Visit["shares"], requestsPerSecond: number) {
   const before = usage();
-  const visit: Visit = { api: ASKED, seconds: SECONDS, perSecond: requestsPerSecond / THREADS, shares };
+  const visit: Visit = { api: API, seconds: SECONDS, perSecond: requestsPerSecond / THREADS, shares };
   const visited = await Promise.all(
     Array.from({ length: THREADS }, async (): Promise<Visited> => {
       const [answer] = await once(
