@@ -70,5 +70,5 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void server.close());
 }
 
-await server.listen({ host: config.HOST, port: config.PORT });
+console.log(`Listening at ${await server.listen({ host: config.HOST, port: config.PORT })}`);
 refresh.start();

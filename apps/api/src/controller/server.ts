@@ -1,4 +1,9 @@
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import type { FlightService } from "../business/service/flights.ts";
 import type { LiveService } from "../business/service/live.ts";
 import type { StatusService } from "../business/service/status.ts";
@@ -8,7 +13,18 @@ export type Services = { status: StatusService; live: LiveService; flights: Flig
 type Shared = NonNullable<ReturnType<LiveService["world"]>>;
 
 export function createServer(services: Services, options: { logger?: boolean } = {}): FastifyInstance {
-  const server = Fastify({ logger: options.logger ?? false });
+  // Only what goes wrong. Two lines for each request would be 36 GB a day at 1,000 requests a second.
+  const server = Fastify({ logger: options.logger ? { level: "warn" } : false });
+
+  // What went wrong is for the log. Visitors can't use it, and it can name our machines.
+  server.setErrorHandler<FastifyError>((error, request, reply) => {
+    const status = error.statusCode ?? 500;
+    if (status >= 500) request.log.error(error);
+    reply.code(status).header("cache-control", "no-store");
+    return reply.send({
+      message: status < 500 ? error.message : "Something went wrong. Try again in a moment",
+    });
+  });
 
   // "Is the process alive?" Touches nothing else, so a database outage can't get us restarted.
   server.get("/health", async () => ({ ok: true }));
@@ -62,8 +78,10 @@ export function createServer(services: Services, options: { logger?: boolean } =
     const { icao24 } = request.params;
     const found = /^[0-9a-f]{6}$/.test(icao24) ? await services.flights.aircraft(icao24) : null;
     // "Not found" is an answer too, and worth as much caching. The page adds newer positions by itself.
-    reply.header("cache-control", "public, max-age=60, stale-while-revalidate=600");
-    if (found) return found;
+    // Half an answer is only kept long enough to protect a database in trouble.
+    const keep = found?.complete === false ? "max-age=10" : "max-age=60, stale-while-revalidate=600";
+    reply.header("cache-control", `public, ${keep}`);
+    if (found) return found.details;
     reply.code(404);
     return { message: "Nothing is known about this aircraft" };
   });

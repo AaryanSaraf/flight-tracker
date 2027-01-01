@@ -5,8 +5,8 @@ import type { Flights } from "../modules/flights/index.ts";
 export type FlightService = {
   /** Null if there is no such version. "later" while we have no routes yet. */
   flights(version: number): Promise<SharedFile | null | "later">;
-  /** Null if we know nothing about it. */
-  aircraft(icao24: string): Promise<AircraftDetails | null>;
+  /** Null if we know nothing about it. Not complete if the database couldn't be asked just now. */
+  aircraft(icao24: string): Promise<{ details: AircraftDetails; complete: boolean } | null>;
 };
 
 /** Joins where aircraft are with who they are. */
@@ -38,12 +38,24 @@ export function createFlightService(deps: { airspace: Airspace; flights: Flights
     async aircraft(icao24) {
       const path = airspace.path(icao24);
       const flying = airspace.aircraft(icao24);
-      const [known, stops] = await Promise.all([
+      const [known, stops] = await Promise.allSettled([
         flights.aircraft(icao24),
         flying ? flights.stops(flying, flying.callsign) : [],
       ]);
-      if (!path && !known) return null;
-      return { registration: null, type: null, ...known, path: path ?? [], stops };
+      // Without a path there is nothing left to show.
+      if (known.status === "rejected" && !path) throw known.reason;
+      const aircraft = known.status === "fulfilled" ? known.value : null;
+      if (!path && !aircraft) return null;
+      return {
+        details: {
+          registration: null,
+          type: null,
+          ...aircraft,
+          path: path ?? [],
+          stops: stops.status === "fulfilled" ? stops.value : [],
+        },
+        complete: known.status === "fulfilled" && stops.status === "fulfilled",
+      };
     },
   };
 }

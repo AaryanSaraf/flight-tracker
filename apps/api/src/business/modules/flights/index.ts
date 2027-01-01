@@ -8,6 +8,7 @@ import {
 } from "@flight-tracker/contracts";
 import type { Directory, KnownAircraft } from "../../../data/directory.ts";
 import { legBeingFlown } from "./legs.ts";
+import { createMemory } from "./memory.ts";
 
 export { createRefresh, type Refresh } from "./refresh.ts";
 
@@ -21,45 +22,57 @@ export type Flights = {
 
 /** Answers from our own copy of the directory, and never asks anyone outside. */
 export function createFlights({ directory }: { directory: Directory }): Flights {
-  /** For each callsign, in the same order. */
-  async function stopsOf(callsigns: readonly string[]): Promise<Airport[][]> {
-    const numbers = callsigns.map(withoutLeadingZeros);
-    const routes = await directory.routes([...new Set(numbers.filter(Boolean))]);
-    const airports = await directory.airports([...new Set([...routes.values()].flat())]);
-    const byCode = new Map(airports.map((airport) => [airport.icao, airport]));
-    return numbers.map((number) => (routes.get(number) ?? []).flatMap((code) => byCode.get(code) ?? []));
-  }
+  const byCode = <One extends { icao: string }>(all: readonly One[]) =>
+    new Map(all.map((one) => [one.icao, one]));
+  const airlines = createMemory(async (codes) => byCode(await directory.airlines(codes)));
+  const airports = createMemory(async (codes) => byCode(await directory.airports(codes)));
+  const routes = createMemory(directory.routes);
+  let ready = false;
 
   return {
     aircraft: directory.aircraft,
 
     async stops(aircraft, callsign) {
-      const [stops = []] = await stopsOf([callsign]);
+      const number = withoutLeadingZeros(callsign);
+      if (!number) return [];
+      const codes = routes.peek(number) ?? (await directory.routes([number])).get(number) ?? [];
+      const remembered = codes.flatMap((code) => airports.peek(code) ?? []);
+      const found = byCode(remembered.length === codes.length ? remembered : await directory.airports(codes));
+      const stops = codes.flatMap((code) => found.get(code) ?? []);
       return legBeingFlown(stops, aircraft) ? stops : [];
     },
 
     async describe(aircraft, callsigns) {
-      if (!(await directory.ready())) return null;
-      const [airlines, stops] = await Promise.all([
-        directory.airlines([...new Set(callsigns.flatMap((callsign) => airlineCodeOf(callsign) ?? []))]),
-        stopsOf(callsigns),
+      ready ||= await directory.ready();
+      if (!ready) return null;
+      const numbers = callsigns.map(withoutLeadingZeros);
+      const [flying, route] = await Promise.all([
+        airlines.recall(callsigns.flatMap((callsign) => airlineCodeOf(callsign) ?? [])),
+        routes.recall(numbers.filter(Boolean)),
       ]);
+      const stop = await airports.recall([...route.values()].flatMap((codes) => codes ?? []));
 
-      const airports: Airport[] = [];
-      const positions = new Map<Airport, number>();
+      const inUse: Airport[] = [];
+      const positions = new Map<string, number>();
       const positionOf = (airport: Airport) => {
-        const known = positions.get(airport);
+        const known = positions.get(airport.icao);
         if (known !== undefined) return known;
-        positions.set(airport, airports.length);
-        return airports.push(airport) - 1;
+        positions.set(airport.icao, inUse.length);
+        return inUse.push(airport) - 1;
       };
 
-      const legs = aircraft.map((one, i) => legBeingFlown(stops[i] ?? [], one));
+      const legs = aircraft.map((one, i) => {
+        const codes = route.get(numbers[i] ?? "") ?? [];
+        return legBeingFlown(
+          codes.flatMap((code) => stop.get(code) ?? []),
+          one,
+        );
+      });
       return {
-        airlines,
+        airlines: [...flying.values()].filter((airline) => airline !== null),
         from: legs.map((leg) => (leg ? positionOf(leg.from) : UNKNOWN_AIRPORT)),
         to: legs.map((leg) => (leg ? positionOf(leg.to) : UNKNOWN_AIRPORT)),
-        airports,
+        airports: inUse,
       };
     },
   };
